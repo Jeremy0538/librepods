@@ -25,9 +25,13 @@ import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.os.Handler
+import android.os.PowerManager
 import android.os.Looper
 import android.util.Log
 import me.kavishdevar.librepods.utils.BluetoothCryptography
@@ -68,7 +72,9 @@ class BLEManager(private val context: Context) {
     interface AirPodsStatusListener {
         fun onDeviceStatusChanged(device: AirPodsStatus, previousStatus: AirPodsStatus?)
         fun onBroadcastFromNewAddress(device: AirPodsStatus)
-        fun onLidStateChanged(lidOpen: Boolean)
+        // fromTimeout: presumed closed because no advertisement arrived for a while, which also
+        // happens with the lid open, as advertisements can be seconds apart.
+        fun onLidStateChanged(lidOpen: Boolean, fromTimeout: Boolean = false)
         fun onEarStateChanged(device: AirPodsStatus, leftInEar: Boolean, rightInEar: Boolean)
         fun onBatteryChanged(device: AirPodsStatus)
         fun onDeviceDisappeared()
@@ -82,9 +88,13 @@ class BLEManager(private val context: Context) {
     private val sharedPreferences: SharedPreferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private var currentGlobalLidState: Boolean? = null
     private var lastBroadcastTime: Long = 0
-    private val processedAddresses = mutableSetOf<String>()
+    // Last payload per address. Advertisements repeat many times a second, so an identical one
+    // only marks the AirPods as still present instead of being parsed again.
+    private val lastPayloads = mutableMapOf<String, ByteArray>()
 
-    private val lastValidCaseBatteryMap = mutableMapOf<String, Int>()
+    // The AirPods rotate their address every few minutes, so the case level is kept for the
+    // AirPods as a whole. They only report it while a bud is in the case and the lid is open.
+    private var lastValidCaseBattery: Int? = null
     private val modelNames = mapOf(
         0x0E20 to "AirPods Pro",
         0x1420 to "AirPods Pro 2",
@@ -119,6 +129,23 @@ class BLEManager(private val context: Context) {
         }
     }
 
+    // Full-rate scanning runs for as long as the service does, so it only runs while the screen
+    // is on: opening the case for the popup and pressing play both happen then. Screen off still
+    // scans, at the low-power duty cycle, so the status used for takeovers stays fresh.
+    private var screenOn = (context.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
+    private var screenReceiverRegistered = false
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val on = intent.action == Intent.ACTION_SCREEN_ON
+            if (on == screenOn) return
+            screenOn = on
+            if (mScanCallback != null) {
+                Log.d(TAG, "Screen ${if (on) "on" else "off"}, restarting BLE scan")
+                startScanning()
+            }
+        }
+    }
+
     fun setAirPodsStatusListener(listener: AirPodsStatusListener) {
         airPodsStatusListener = listener
     }
@@ -149,7 +176,7 @@ class BLEManager(private val context: Context) {
             mBluetoothLeScanner = btAdapter.bluetoothLeScanner
 
             val scanSettings = ScanSettings.Builder()
-                .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                .setScanMode(if (screenOn) ScanSettings.SCAN_MODE_LOW_LATENCY else ScanSettings.SCAN_MODE_LOW_POWER)
                 .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
                 .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
                 .setNumOfMatches(ScanSettings.MATCH_NUM_MAX_ADVERTISEMENT)
@@ -175,8 +202,9 @@ class BLEManager(private val context: Context) {
                 }
 
                 override fun onBatchScanResults(results: List<ScanResult>) {
-                    processedAddresses.clear()
-                    for (result in results) {
+                    // Batches aren't in time order, and each bud advertises separately, so an
+                    // older "open" could otherwise override the newest "closed".
+                    for (result in results.sortedBy { it.timestampNanos }) {
                         processScanResult(result)
                     }
                 }
@@ -187,8 +215,19 @@ class BLEManager(private val context: Context) {
             }
 
             mBluetoothLeScanner?.startScan(listOf(scanFilter), scanSettings, mScanCallback)
-            Log.d(TAG, "BLE scanner started successfully")
+            Log.d(TAG, "BLE scanner started successfully (screen ${if (screenOn) "on" else "off"})")
 
+            if (!screenReceiverRegistered) {
+                val filter = IntentFilter().apply {
+                    addAction(Intent.ACTION_SCREEN_ON)
+                    addAction(Intent.ACTION_SCREEN_OFF)
+                }
+                context.registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                screenReceiverRegistered = true
+            }
+
+            // A restart must not leave a second cleanup loop running.
+            cleanupHandler.removeCallbacks(cleanupRunnable)
             cleanupHandler.postDelayed(cleanupRunnable, CLEANUP_INTERVAL_MS)
         } catch (t: Throwable) {
             Log.e(TAG, "Error starting BLE scanner", t)
@@ -205,6 +244,10 @@ class BLEManager(private val context: Context) {
             }
 
             cleanupHandler.removeCallbacks(cleanupRunnable)
+            if (screenReceiverRegistered) {
+                context.unregisterReceiver(screenReceiver)
+                screenReceiverRegistered = false
+            }
         } catch (t: Throwable) {
             Log.e(TAG, "Error stopping BLE scanner", t)
         }
@@ -254,12 +297,19 @@ class BLEManager(private val context: Context) {
             val scanRecord = result.scanRecord ?: return
             val address = result.device.address
 
-            if (processedAddresses.contains(address)) {
-                return
-            }
-
             val manufacturerData = scanRecord.getManufacturerSpecificData(76) ?: return
             if (manufacturerData.size <= 20) return
+
+            // A repeat still has to be handled when it reports the lid open after the lid was
+            // presumed closed, since the next open often brings the very same payload.
+            if (lastPayloads[address]?.contentEquals(manufacturerData) == true &&
+                deviceStatusMap[address]?.lidOpen == currentGlobalLidState) {
+                lastBroadcastTime = System.currentTimeMillis()
+                deviceStatusMap[address]?.let {
+                    deviceStatusMap[address] = it.copy(lastSeen = lastBroadcastTime)
+                }
+                return
+            }
 
             if (!verifiedAddresses.contains(address)) {
                 val irk = getIrkFromPreferences()
@@ -270,7 +320,7 @@ class BLEManager(private val context: Context) {
                 Log.d(TAG, "RPA verified and added to trusted list: $address")
             }
 
-            processedAddresses.add(address)
+            lastPayloads[address] = manufacturerData
             lastBroadcastTime = System.currentTimeMillis()
 
             val encryptionKey = getEncryptionKeyFromPreferences()
@@ -299,14 +349,14 @@ class BLEManager(private val context: Context) {
                         listener.onDeviceStatusChanged(parsedStatus, previousStatus)
                     }
 
-                    if (parsedStatus.lidOpen != previousStatus.lidOpen) {
+                    // Compared with the global state rather than the previous advertisement: on
+                    // Samsung only about one advertisement arrives per lid opening, so the lid is
+                    // presumed closed by timeout and the next opening repeats lidOpen = true.
+                    if (parsedStatus.lidOpen != currentGlobalLidState) {
                         val previousGlobalState = currentGlobalLidState
                         currentGlobalLidState = parsedStatus.lidOpen
-
-                        if (previousGlobalState != parsedStatus.lidOpen) {
-                            listener.onLidStateChanged(parsedStatus.lidOpen)
-                            Log.d(TAG, "Lid state changed from $previousGlobalState to ${parsedStatus.lidOpen}")
-                        }
+                        listener.onLidStateChanged(parsedStatus.lidOpen)
+                        Log.d(TAG, "Lid state changed from $previousGlobalState to ${parsedStatus.lidOpen}")
                     }
 
                     if (parsedStatus.isLeftInEar != previousStatus.isLeftInEar ||
@@ -362,9 +412,9 @@ class BLEManager(private val context: Context) {
         val (isCaseCharging, rawCaseBattery) = formatBattery(rawCaseBatteryByte)
 
         val caseBattery = if (rawCaseBatteryByte == 0xFF || (isCaseCharging && rawCaseBattery == 127)) {
-            lastValidCaseBatteryMap[address]
+            lastValidCaseBattery
         } else {
-            lastValidCaseBatteryMap[address] = rawCaseBattery
+            lastValidCaseBattery = rawCaseBattery
             rawCaseBattery
         }
 
@@ -398,6 +448,7 @@ class BLEManager(private val context: Context) {
 
         for (device in staleDevices) {
             deviceStatusMap.remove(device.key)
+            lastPayloads.remove(device.key)
             Log.d(TAG, "Removed stale device from tracking: ${device.key}")
         }
 
@@ -410,8 +461,10 @@ class BLEManager(private val context: Context) {
         val currentTime = System.currentTimeMillis()
         if (currentTime - lastBroadcastTime > LID_CLOSE_TIMEOUT_MS && currentGlobalLidState == true) {
             Log.d(TAG, "No broadcasts for ${LID_CLOSE_TIMEOUT_MS}ms, forcing lid state to closed")
-            currentGlobalLidState = false
-            airPodsStatusListener?.onLidStateChanged(false)
+            // Unknown rather than closed, so the next advertisement counts either way: a real
+            // close still closes the popup, and a reopen is told apart by the listener.
+            currentGlobalLidState = null
+            airPodsStatusListener?.onLidStateChanged(false, fromTimeout = true)
         }
     }
 
@@ -491,7 +544,7 @@ class BLEManager(private val context: Context) {
 
     companion object {
         private const val TAG = "AirPodsBLE"
-        private const val CLEANUP_INTERVAL_MS = 10000L
+        private const val CLEANUP_INTERVAL_MS = 2000L
         private const val STALE_DEVICE_TIMEOUT_MS = 15000L
         private const val LID_CLOSE_TIMEOUT_MS = 2500L
     }

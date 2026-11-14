@@ -26,6 +26,7 @@ data class AppSettingsUiState(
     val takeoverWhenCall: Boolean = false,
     val takeoverWhenRingingCall: Boolean = false,
     val takeoverWhenMediaStart: Boolean = false,
+    val takeoverUntypedMedia: Boolean = true,
     val useAlternateHeadTrackingPackets: Boolean = true,
     val conversationalAwarenessVolume: Float = 43f,
     val showCameraDialog: Boolean = false,
@@ -145,6 +146,7 @@ class AppSettingsViewModel(application: Application) : AndroidViewModel(applicat
                 takeoverWhenCall = sharedPreferences.getBoolean("takeover_when_call", false),
                 takeoverWhenRingingCall = sharedPreferences.getBoolean("takeover_when_ringing_call", false),
                 takeoverWhenMediaStart = sharedPreferences.getBoolean("takeover_when_media_start", false),
+                takeoverUntypedMedia = sharedPreferences.getBoolean("takeover_untyped_media", true),
                 useAlternateHeadTrackingPackets = sharedPreferences.getBoolean("use_alternate_head_tracking_packets", true),
                 conversationalAwarenessVolume = sharedPreferences.getInt("conversational_awareness_volume", 43).toFloat(),
                 cameraPackageValue = sharedPreferences.getString("custom_camera_package", "") ?: "",
@@ -205,6 +207,11 @@ class AppSettingsViewModel(application: Application) : AndroidViewModel(applicat
     fun setTakeoverWhenMediaStart(enabled: Boolean) {
         sharedPreferences.edit { putBoolean("takeover_when_media_start", enabled) }
         _uiState.update { it.copy(takeoverWhenMediaStart = enabled) }
+    }
+
+    fun setTakeoverUntypedMedia(enabled: Boolean) {
+        sharedPreferences.edit { putBoolean("takeover_untyped_media", enabled) }
+        _uiState.update { it.copy(takeoverUntypedMedia = enabled) }
     }
 
     fun setUseAlternateHeadTrackingPackets(enabled: Boolean) {

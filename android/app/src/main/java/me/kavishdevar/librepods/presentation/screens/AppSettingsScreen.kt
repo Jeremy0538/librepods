@@ -339,6 +339,13 @@ fun AppSettingsScreen(
                     onCheckedChange = viewModel::setTakeoverWhenMediaStart,
                     enabled = state.isPremium
                 )
+                StyledToggle(
+                    label = stringResource(R.string.takeover_untyped_media),
+                    description = stringResource(R.string.takeover_untyped_media_desc),
+                    checked = state.takeoverUntypedMedia,
+                    onCheckedChange = viewModel::setTakeoverUntypedMedia,
+                    enabled = state.isPremium && state.takeoverWhenMediaStart
+                )
             }
 
             StyledToggle(
