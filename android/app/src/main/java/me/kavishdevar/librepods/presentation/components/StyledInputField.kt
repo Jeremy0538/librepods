@@ -54,7 +54,37 @@ fun StyledInputField(
 ) {
     val m3eEnabled = LocalDesignSystem.current == DesignSystem.Material && !forceApple
 
-    if(m3eEnabled) {
+    if (LocalDesignSystem.current == DesignSystem.OneUI && !forceApple) {
+        val textColor = MaterialTheme.colorScheme.onSurface
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = if (singleLine) 62.dp else 120.dp)
+                .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(26.dp))
+                .padding(horizontal = 20.dp, vertical = 18.dp)
+                .pointerInput(Unit) {
+                    detectTapGestures { focusRequester.requestFocus() }
+                },
+            contentAlignment = if (singleLine) Alignment.CenterStart else Alignment.TopStart
+        ) {
+            if (inputState.text.isEmpty()) {
+                Text(
+                    text = placeholder,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            BasicTextField(
+                state = inputState,
+                lineLimits = if (singleLine) TextFieldLineLimits.SingleLine else TextFieldLineLimits.Default,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = textColor),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester)
+            )
+        }
+    } else if(m3eEnabled) {
         TextField(
             state = inputState,
             placeholder = {

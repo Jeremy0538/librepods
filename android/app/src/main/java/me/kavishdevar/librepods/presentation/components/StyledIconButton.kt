@@ -106,7 +106,7 @@ fun StyledIconButton(
     materialButtonStyle: MaterialButtonStyle = MaterialButtonStyle.Normal
 ) {
     when (LocalDesignSystem.current) {
-        DesignSystem.Material -> {
+        DesignSystem.Material, DesignSystem.OneUI -> {
             when (materialButtonStyle) {
                 MaterialButtonStyle.Tonal -> {
                     FilledTonalIconButton(

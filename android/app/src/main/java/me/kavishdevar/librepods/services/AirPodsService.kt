@@ -106,6 +106,12 @@ import me.kavishdevar.librepods.data.isHeadTrackingData
 import me.kavishdevar.librepods.presentation.overlays.IslandType
 import me.kavishdevar.librepods.presentation.overlays.IslandWindow
 import me.kavishdevar.librepods.presentation.overlays.PopupWindow
+import me.kavishdevar.librepods.presentation.overlays.ConnectionPopup
+import me.kavishdevar.librepods.presentation.overlays.IslandPopup
+import me.kavishdevar.librepods.presentation.overlays.OneUIIslandWindow
+import me.kavishdevar.librepods.presentation.overlays.OneUIPopupWindow
+import me.kavishdevar.librepods.presentation.theme.DesignSystem
+import me.kavishdevar.librepods.presentation.theme.designSystem
 import me.kavishdevar.librepods.presentation.widgets.BatteryWidget
 import me.kavishdevar.librepods.presentation.widgets.NoiseControlWidget
 import me.kavishdevar.librepods.utils.GestureDetector
@@ -1696,7 +1702,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
 
     var popupShown = false
-    private var popupWindow: PopupWindow? = null
+    private var popupWindow: ConnectionPopup? = null
     fun showPopup(service: Service, name: String) {
         if (!sharedPreferences.getBoolean("show_bottom_sheet_popup", true)) {
             return
@@ -1709,14 +1715,15 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             return
         }
         popupWindow?.close()
-        popupWindow = PopupWindow(service.applicationContext).also {
+        val oneUI = sharedPreferences.designSystem() == DesignSystem.OneUI
+        popupWindow = (if (oneUI) OneUIPopupWindow(service.applicationContext) else PopupWindow(service.applicationContext)).also {
             it.open(name, batteryNotification)
         }
         popupShown = true
     }
 
     var islandOpen = false
-    var islandWindow: IslandWindow? = null
+    var islandWindow: IslandPopup? = null
 
     @SuppressLint("MissingPermission")
     fun showIsland(
@@ -1735,7 +1742,11 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             return
         }
         CoroutineScope(Dispatchers.Main).launch {
-            islandWindow = IslandWindow(service.applicationContext)
+            islandWindow = if (sharedPreferences.designSystem() == DesignSystem.OneUI) {
+                OneUIIslandWindow(service.applicationContext)
+            } else {
+                IslandWindow(service.applicationContext)
+            }
             islandWindow!!.show(
                 sharedPreferences.getString("name", "AirPods Pro").toString(),
                 batteryPercentage,

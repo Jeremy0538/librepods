@@ -72,6 +72,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.center
@@ -115,6 +116,7 @@ import me.kavishdevar.librepods.presentation.components.MaterialButtonStyle
 import me.kavishdevar.librepods.presentation.components.NoiseControlSettings
 import me.kavishdevar.librepods.presentation.components.PressAndHoldSettings
 import me.kavishdevar.librepods.presentation.components.StyledButton
+import me.kavishdevar.librepods.presentation.components.StyledList
 import me.kavishdevar.librepods.presentation.components.StyledListItem
 import me.kavishdevar.librepods.presentation.components.StyledToggle
 import me.kavishdevar.librepods.presentation.theme.DesignSystem
@@ -148,8 +150,12 @@ fun AirPodsSettingsRoute(
 ) {
     val state by viewModel.uiState.collectAsState()
 
-    val m3eEnabled = LocalDesignSystem.current == DesignSystem.Material
-    val topPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + if (m3eEnabled) 0.dp else 84.dp
+    val m3eEnabled = LocalDesignSystem.current != DesignSystem.Apple
+    val topPadding = when (LocalDesignSystem.current) {
+        DesignSystem.OneUI -> 0.dp
+        DesignSystem.Material -> WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        DesignSystem.Apple -> WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 84.dp
+    }
     val bottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 12.dp
 
     Box (
@@ -263,6 +269,7 @@ fun AirPodsSettingsScreen(
 
     if (state.isLocallyConnected) {
         val capabilities = state.capabilities
+        val oneUILayout = LocalDesignSystem.current == DesignSystem.OneUI
 
         LazyColumn(
             modifier = Modifier
@@ -354,8 +361,11 @@ fun AirPodsSettingsScreen(
                     Spacer(modifier = Modifier.height(16.dp))
                 }
                 item(key = "noise_control") {
+                    // The AirPods' own "allow Off" setting wins; the saved preference only covers the time before they report it
+                    val allowOff = state.controlStates[AACPManager.Companion.ControlCommandIdentifiers.ALLOW_OFF_OPTION]
+                        ?.getOrNull(0)?.let { it == 0x01.toByte() }
                     NoiseControlSettings(
-                        showOffListeningMode = state.offListeningMode,
+                        showOffListeningMode = allowOff ?: state.offListeningMode,
                         noiseControlModeValue = state.controlStates[AACPManager.Companion.ControlCommandIdentifiers.LISTENING_MODE]?.getOrNull(
                             0
                         )?.toInt() ?: 3,
@@ -499,78 +509,140 @@ fun AirPodsSettingsScreen(
                 )
             }
 
-            item(key = "spacer_microphone") { Spacer(modifier = Modifier.height(16.dp)) }
-            item(key = "microphone") {
-                val id = AACPManager.Companion.ControlCommandIdentifiers.MIC_MODE
-
-                val selectedModeText = when (state.controlStates[id]?.getOrNull(0) ?: 0x00.toByte()) {
-                    0x00.toByte() -> stringResource(R.string.microphone_automatic)
-                    0x01.toByte() -> stringResource(R.string.microphone_always_right)
-                    0x02.toByte() -> stringResource(R.string.microphone_always_left)
-                    else -> stringResource(R.string.microphone_automatic)
-                }
-
-                StyledListItem(
-                    name = stringResource(R.string.microphone_mode),
-                    description = selectedModeText,
-                    onClick = navigateToMicrophoneSettings
-                )
-            }
-
-            if (capabilities.contains(Capability.SLEEP_DETECTION)) {
-                item(key = "spacer_sleep") { Spacer(modifier = Modifier.height(16.dp)) }
-                item(key = "sleep_detection") {
-                    val id = AACPManager.Companion.ControlCommandIdentifiers.SLEEP_DETECTION_CONFIG
-                    StyledToggle(
-                        label = stringResource(R.string.sleep_detection),
-                        checked = state.controlStates[id]?.getOrNull(0) == 0x01.toByte(),
-                        onCheckedChange = { setControlCommandBoolean(id, it) },
-                        enabled = state.isPremium
-                    )
-                }
-            }
-
-            if (capabilities.contains(Capability.HEAD_GESTURES)) {
-                item(key = "spacer_head_tracking") { Spacer(modifier = Modifier.height(16.dp)) }
-                item(key = "head_tracking") {
-                    StyledListItem(
-                        name = stringResource(R.string.head_gestures),
-                        description = if (sharedPreferences.getBoolean(
-                                "head_gestures", false
+            if (oneUILayout) {
+                // One UI groups related rows into shared cards instead of one card per setting
+                item(key = "spacer_general") { Spacer(modifier = Modifier.height(16.dp)) }
+                item(key = "general") {
+                    val micId = AACPManager.Companion.ControlCommandIdentifiers.MIC_MODE
+                    val selectedModeText = when (state.controlStates[micId]?.getOrNull(0) ?: 0x00.toByte()) {
+                        0x01.toByte() -> stringResource(R.string.microphone_always_right)
+                        0x02.toByte() -> stringResource(R.string.microphone_always_left)
+                        else -> stringResource(R.string.microphone_automatic)
+                    }
+                    val headGesturesText = if (sharedPreferences.getBoolean("head_gestures", false))
+                        stringResource(R.string.on) else stringResource(R.string.off)
+                    StyledList {
+                        StyledListItem(
+                            name = stringResource(R.string.microphone_mode),
+                            description = selectedModeText,
+                            onClick = navigateToMicrophoneSettings
+                        )
+                        if (capabilities.contains(Capability.HEAD_GESTURES)) {
+                            StyledListItem(
+                                name = stringResource(R.string.head_gestures),
+                                description = headGesturesText,
+                                onClick = navigateToHeadTracking
                             )
-                        ) stringResource(R.string.on) else stringResource(R.string.off),
-                        onClick = navigateToHeadTracking
+                        }
+                        StyledListItem(
+                            name = stringResource(R.string.accessibility),
+                            onClick = navigateToAccessibility
+                        )
+                    }
+                }
+                item(key = "spacer_toggles") { Spacer(modifier = Modifier.height(16.dp)) }
+                item(key = "toggles") {
+                    val sleepId = AACPManager.Companion.ControlCommandIdentifiers.SLEEP_DETECTION_CONFIG
+                    val offId = AACPManager.Companion.ControlCommandIdentifiers.ALLOW_OFF_OPTION
+                    StyledList {
+                        if (capabilities.contains(Capability.SLEEP_DETECTION)) {
+                            StyledToggle(
+                                label = stringResource(R.string.sleep_detection),
+                                checked = state.controlStates[sleepId]?.getOrNull(0) == 0x01.toByte(),
+                                onCheckedChange = { setControlCommandBoolean(sleepId, it) },
+                                enabled = state.isPremium
+                            )
+                        }
+                        StyledToggle(
+                            label = stringResource(R.string.optimized_charging),
+                            description = stringResource(R.string.optimized_charging_description),
+                            checked = state.dynamicEndOfCharge,
+                            onCheckedChange = setDynamicEndOfCharge
+                        )
+                        if (capabilities.contains(Capability.LOUD_SOUND_REDUCTION)) {
+                            StyledToggle(
+                                label = stringResource(R.string.off_listening_mode),
+                                description = stringResource(R.string.off_listening_mode_description),
+                                checked = state.controlStates[offId]?.getOrNull(0) == 0x01.toByte(),
+                                onCheckedChange = setOffListeningMode
+                            )
+                        }
+                    }
+                }
+            } else {
+                item(key = "spacer_microphone") { Spacer(modifier = Modifier.height(16.dp)) }
+                item(key = "microphone") {
+                    val id = AACPManager.Companion.ControlCommandIdentifiers.MIC_MODE
+
+                    val selectedModeText = when (state.controlStates[id]?.getOrNull(0) ?: 0x00.toByte()) {
+                        0x00.toByte() -> stringResource(R.string.microphone_automatic)
+                        0x01.toByte() -> stringResource(R.string.microphone_always_right)
+                        0x02.toByte() -> stringResource(R.string.microphone_always_left)
+                        else -> stringResource(R.string.microphone_automatic)
+                    }
+
+                    StyledListItem(
+                        name = stringResource(R.string.microphone_mode),
+                        description = selectedModeText,
+                        onClick = navigateToMicrophoneSettings
                     )
                 }
-            }
 
-            item(key = "spacer_dynamic_end_of_charge") { Spacer(modifier = Modifier.height(16.dp)) }
-            item(key = "dynamic_end_of_charge") {
-                StyledToggle(
-                    label = stringResource(R.string.optimized_charging),
-                    description = stringResource(R.string.optimized_charging_description),
-                    checked = state.dynamicEndOfCharge,
-                    onCheckedChange = setDynamicEndOfCharge
-                )
-            }
+                if (capabilities.contains(Capability.SLEEP_DETECTION)) {
+                    item(key = "spacer_sleep") { Spacer(modifier = Modifier.height(16.dp)) }
+                    item(key = "sleep_detection") {
+                        val id = AACPManager.Companion.ControlCommandIdentifiers.SLEEP_DETECTION_CONFIG
+                        StyledToggle(
+                            label = stringResource(R.string.sleep_detection),
+                            checked = state.controlStates[id]?.getOrNull(0) == 0x01.toByte(),
+                            onCheckedChange = { setControlCommandBoolean(id, it) },
+                            enabled = state.isPremium
+                        )
+                    }
+                }
 
-            item(key = "spacer_accessibility") { Spacer(modifier = Modifier.height(16.dp)) }
-            item(key = "accessibility") {
-                StyledListItem(
-                    name = stringResource(R.string.accessibility), onClick = navigateToAccessibility
-                )
-            }
+                if (capabilities.contains(Capability.HEAD_GESTURES)) {
+                    item(key = "spacer_head_tracking") { Spacer(modifier = Modifier.height(16.dp)) }
+                    item(key = "head_tracking") {
+                        StyledListItem(
+                            name = stringResource(R.string.head_gestures),
+                            description = if (sharedPreferences.getBoolean(
+                                    "head_gestures", false
+                                )
+                            ) stringResource(R.string.on) else stringResource(R.string.off),
+                            onClick = navigateToHeadTracking
+                        )
+                    }
+                }
 
-            if (capabilities.contains(Capability.LOUD_SOUND_REDUCTION)) {
-                item(key = "spacer_off_listening") { Spacer(modifier = Modifier.height(16.dp)) }
-                item(key = "off_listening") {
-                    val id = AACPManager.Companion.ControlCommandIdentifiers.ALLOW_OFF_OPTION
+                item(key = "spacer_dynamic_end_of_charge") { Spacer(modifier = Modifier.height(16.dp)) }
+                item(key = "dynamic_end_of_charge") {
                     StyledToggle(
-                        label = stringResource(R.string.off_listening_mode),
-                        description = stringResource(R.string.off_listening_mode_description),
-                        checked = state.controlStates[id]?.getOrNull(0) == 0x01.toByte(),
-                        onCheckedChange = setOffListeningMode
+                        label = stringResource(R.string.optimized_charging),
+                        description = stringResource(R.string.optimized_charging_description),
+                        checked = state.dynamicEndOfCharge,
+                        onCheckedChange = setDynamicEndOfCharge
                     )
+                }
+
+                item(key = "spacer_accessibility") { Spacer(modifier = Modifier.height(16.dp)) }
+                item(key = "accessibility") {
+                    StyledListItem(
+                        name = stringResource(R.string.accessibility), onClick = navigateToAccessibility
+                    )
+                }
+
+                if (capabilities.contains(Capability.LOUD_SOUND_REDUCTION)) {
+                    item(key = "spacer_off_listening") { Spacer(modifier = Modifier.height(16.dp)) }
+                    item(key = "off_listening") {
+                        val id = AACPManager.Companion.ControlCommandIdentifiers.ALLOW_OFF_OPTION
+                        StyledToggle(
+                            label = stringResource(R.string.off_listening_mode),
+                            description = stringResource(R.string.off_listening_mode_description),
+                            checked = state.controlStates[id]?.getOrNull(0) == 0x01.toByte(),
+                            onCheckedChange = setOffListeningMode
+                        )
+                    }
                 }
             }
 
@@ -595,11 +667,13 @@ fun AirPodsSettingsScreen(
                         .fillMaxWidth()
                         .heightIn(min = 56.dp)
                 ) {
+                    val oneUI = LocalDesignSystem.current == DesignSystem.OneUI
                     Text(
                         text = stringResource(R.string.disconnect),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        textAlign = TextAlign.Start,
+                        // One UI puts destructive actions centred and in red
+                        style = if (oneUI) MaterialTheme.typography.labelMediumEmphasized else MaterialTheme.typography.bodyMedium,
+                        color = if (oneUI) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSecondaryContainer,
+                        textAlign = if (oneUI) TextAlign.Center else TextAlign.Start,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -860,6 +934,117 @@ fun AirPodsSettingsScreen(
                                         R.string.troubleshooting
                                     ),
                                     style = MaterialTheme.typography.labelMedium,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                DesignSystem.OneUI -> {
+                    val pulse = remember { Animatable(1f) }
+                    LaunchedEffect(reconnecting) {
+                        if (!reconnecting) {
+                            pulse.snapTo(1f)
+                            return@LaunchedEffect
+                        }
+                        while (reconnecting) {
+                            pulse.animateTo(0.4f, tween(600))
+                            pulse.animateTo(1f, tween(600))
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pointerInput(Unit) {
+                                detectTapGestures(onLongPress = { activateDemoMode() })
+                            }
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(horizontal = 32.dp)
+                                .pointerInput(Unit) {
+                                    detectTapGestures(
+                                        onTap = {
+                                            val now = System.currentTimeMillis()
+                                            if (now - lastTapTime.longValue > 400) {
+                                                tapCount.intValue = 0
+                                            }
+                                            tapCount.intValue++
+                                            lastTapTime.longValue = now
+                                            if (tapCount.intValue >= 5) {
+                                                tapCount.intValue = 0
+                                                activateDemoMode()
+                                            }
+                                        }
+                                    )
+                                },
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            if (state.connectionSuccessful) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(180.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.surface, CircleShape)
+                                        .clickable(enabled = !reconnecting) {
+                                            reconnecting = true
+                                            reconnectFromSavedMac()
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (reconnecting) MaterialIcons.bluetooth_searching else MaterialIcons.headset_off,
+                                        contentDescription = null,
+                                        modifier = Modifier
+                                            .size(72.dp)
+                                            .alpha(pulse.value),
+                                        tint = if (reconnecting) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Spacer(Modifier.height(28.dp))
+                                Text(
+                                    text = stringResource(R.string.airpods_not_connected),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    textAlign = TextAlign.Center
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = if (reconnecting) stringResource(R.string.reconnecting) else stringResource(R.string.tap_to_reconnect),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            } else {
+                                Text(
+                                    text = stringResource(R.string.airpods_not_connected),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    textAlign = TextAlign.Center
+                                )
+                                if (sharedPreferences.getBoolean("bypass_device_check.v2", false)) {
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Text(
+                                        text = stringResource(R.string.compatibility_check_bypassed),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+
+                        if (!BuildConfig.PLAY_BUILD) {
+                            StyledButton(
+                                onClick = navigateToTroubleshooting,
+                                backdrop = rememberLayerBackdrop(),
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(24.dp)
+                            ) {
+                                Text(
+                                    stringResource(R.string.troubleshooting),
+                                    style = MaterialTheme.typography.labelMediumEmphasized
                                 )
                             }
                         }

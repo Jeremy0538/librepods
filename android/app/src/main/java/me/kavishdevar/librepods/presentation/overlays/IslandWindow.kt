@@ -74,7 +74,7 @@ enum class IslandType {
     MOVED_TO_OTHER_DEVICE,
 }
 
-class IslandWindow(private val context: Context) {
+class IslandWindow(private val context: Context) : IslandPopup {
     private val windowManager: WindowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     @SuppressLint("InflateParams")
     private val islandView: View = LayoutInflater.from(context).inflate(R.layout.island_window, null)
@@ -126,7 +126,7 @@ class IslandWindow(private val context: Context) {
         }
     }
 
-    val isVisible: Boolean
+    override val isVisible: Boolean
         get() = containerView.parent != null && containerView.visibility == View.VISIBLE
 
     @SuppressLint("SetTextI18n")
@@ -165,7 +165,7 @@ class IslandWindow(private val context: Context) {
     @SuppressLint("SetTextI18s", "ClickableViewAccessibility", "UnspecifiedRegisterReceiverFlag",
         "SetTextI18n"
     )
-    fun show(name: String, batteryPercentage: Int, context: Context, type: IslandType = IslandType.CONNECTED, reversed: Boolean = false, otherDeviceName: String? = null) {
+    override fun show(name: String, batteryPercentage: Int, context: Context, type: IslandType, reversed: Boolean, otherDeviceName: String?) {
         if (ServiceManager.getService()?.islandOpen == true) return
         else ServiceManager.getService()?.islandOpen = true
 
@@ -648,7 +648,7 @@ class IslandWindow(private val context: Context) {
         }
     }
 
-    fun close() {
+    override fun close() {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             Handler(Looper.getMainLooper()).post { close() }
             return

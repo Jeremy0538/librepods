@@ -44,6 +44,8 @@ import com.google.accompanist.permissions.ExperimentalPermissionsApi
 import kotlinx.coroutines.launch
 import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.presentation.theme.LibrePodsTheme
+import me.kavishdevar.librepods.presentation.theme.LocalDesignSystem
+import me.kavishdevar.librepods.presentation.theme.DesignSystem
 import me.kavishdevar.librepods.utils.XposedState
 import me.kavishdevar.librepods.utils.bypassDeviceCheck
 import me.kavishdevar.librepods.utils.isSupported
@@ -83,8 +85,9 @@ fun OnboardingScreen(
         }
     }
 
+    // Material layout, but One UI keeps its own colours and font here too
     LibrePodsTheme(
-        m3eEnabled = true
+        designSystem = if (LocalDesignSystem.current == DesignSystem.OneUI) DesignSystem.OneUI else DesignSystem.Material
     ) {
         Column(
             modifier = Modifier

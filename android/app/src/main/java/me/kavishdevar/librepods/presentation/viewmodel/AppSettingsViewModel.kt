@@ -1,5 +1,8 @@
 package me.kavishdevar.librepods.presentation.viewmodel
 
+import me.kavishdevar.librepods.presentation.theme.DESIGN_SYSTEM_PREF
+import me.kavishdevar.librepods.presentation.theme.DesignSystem
+import me.kavishdevar.librepods.presentation.theme.designSystem
 import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
@@ -38,7 +41,8 @@ data class AppSettingsUiState(
     val showBottomSheetPopup: Boolean = true,
     val showIslandPopup: Boolean = true,
     val timeUntilFOSSPremiumExpiry: Long = 0L,
-    val m3eEnabled: Boolean = false
+    val m3eEnabled: Boolean = false,
+    val designSystem: DesignSystem = DesignSystem.Material
 )
 
 class AppSettingsViewModel(application: Application) : AndroidViewModel(application) {
@@ -154,7 +158,8 @@ class AppSettingsViewModel(application: Application) : AndroidViewModel(applicat
                 connectionSuccessful = sharedPreferences.getBoolean("connection_successful", false),
                 showBottomSheetPopup = sharedPreferences.getBoolean("show_bottom_sheet_popup", true),
                 showIslandPopup = sharedPreferences.getBoolean("show_island_popup", true),
-                m3eEnabled = sharedPreferences.getBoolean("m3e_enabled", true)
+                m3eEnabled = sharedPreferences.getBoolean("m3e_enabled", true),
+                designSystem = sharedPreferences.designSystem()
             )
         }
     }
@@ -258,6 +263,14 @@ class AppSettingsViewModel(application: Application) : AndroidViewModel(applicat
     fun setShowIslandPopup(enabled: Boolean) {
         sharedPreferences.edit { putBoolean("show_island_popup", enabled) }
         _uiState.update { it.copy(showIslandPopup = enabled) }
+    }
+
+    fun setDesignSystem(designSystem: DesignSystem) {
+        sharedPreferences.edit {
+            putString(DESIGN_SYSTEM_PREF, designSystem.name)
+            putBoolean("m3e_enabled", designSystem == DesignSystem.Material)
+        }
+        _uiState.update { it.copy(designSystem = designSystem, m3eEnabled = designSystem == DesignSystem.Material) }
     }
 
     fun setm3eEnabled(enabled: Boolean) {

@@ -45,6 +45,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
@@ -96,6 +100,28 @@ fun StyledButton(
     content: @Composable RowScope.() -> Unit,
 ) {
     when (LocalDesignSystem.current) {
+        DesignSystem.OneUI -> {
+            // One UI buttons are full pills; tonal ones sit on the card colour
+            val containerColor = when (materialButtonStyle) {
+                MaterialButtonStyle.Filled -> MaterialTheme.colorScheme.primary
+                MaterialButtonStyle.Tonal -> if (surfaceColor != Color.Unspecified) surfaceColor else MaterialTheme.colorScheme.surface
+                MaterialButtonStyle.Outlined, MaterialButtonStyle.Normal -> Color.Transparent
+            }
+            Button(
+                modifier = modifier.heightIn(min = 52.dp),
+                onClick = onClick,
+                enabled = enabled,
+                shape = CircleShape,
+                border = if (materialButtonStyle == MaterialButtonStyle.Outlined)
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = containerColor,
+                    contentColor = if (materialButtonStyle == MaterialButtonStyle.Filled) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary
+                ),
+                elevation = null,
+                content = content
+            )
+        }
         DesignSystem.Material -> {
             when (materialButtonStyle) {
                 MaterialButtonStyle.Filled -> {

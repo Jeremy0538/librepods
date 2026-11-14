@@ -46,6 +46,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
@@ -86,6 +89,69 @@ fun ConfirmationDialog(
         exit = scaleOut(targetScale = 1.05f) + fadeOut()
     ) {
         when (LocalDesignSystem.current) {
+            DesignSystem.OneUI -> {
+                Dialog(
+                    onDismissRequest = onDismiss,
+                    properties = DialogProperties(
+                        dismissOnBackPress = true,
+                        dismissOnClickOutside = false,
+                        usePlatformDefaultWidth = false
+                    )
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 16.dp),
+                        contentAlignment = Alignment.BottomCenter
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(OneUICardRadius))
+                                .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 8.dp)
+                        ) {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = message,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 16.sp),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TextButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = dismissText,
+                                        style = MaterialTheme.typography.labelMediumEmphasized,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                VerticalDivider(
+                                    modifier = Modifier.height(20.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant
+                                )
+                                TextButton(onClick = onConfirm, modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = confirmText,
+                                        style = MaterialTheme.typography.labelMediumEmphasized,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             DesignSystem.Material -> {
                 BasicAlertDialog(
                     onDismissRequest = onDismiss,

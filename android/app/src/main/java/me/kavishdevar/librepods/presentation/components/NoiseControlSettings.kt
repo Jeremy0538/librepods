@@ -60,6 +60,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.clickable
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -91,6 +104,20 @@ fun NoiseControlSettings(
     onNoiseControlModeChanged: (Int) -> Unit
 ) {
     when (LocalDesignSystem.current) {
+        DesignSystem.OneUI -> {
+            val options = buildList {
+                if (showOffListeningMode) add(Triple(NoiseControlMode.OFF, R.string.off, R.drawable.noise_cancellation))
+                add(Triple(NoiseControlMode.TRANSPARENCY, R.string.transparency, R.drawable.transparency))
+                add(Triple(NoiseControlMode.ADAPTIVE, R.string.adaptive, R.drawable.adaptive))
+                add(Triple(NoiseControlMode.NOISE_CANCELLATION, R.string.noise_cancellation, R.drawable.noise_cancellation))
+            }
+            val selectedMode = NoiseControlMode.entries[(noiseControlModeValue - 1).coerceIn(0, NoiseControlMode.entries.lastIndex)]
+            OneUINoiseControl(
+                options = options,
+                selectedMode = selectedMode,
+                onSelect = { onNoiseControlModeChanged(it.ordinal + 1) }
+            )
+        }
         DesignSystem.Material -> {
             val options = buildList {
                 if (showOffListeningMode) {
@@ -501,6 +528,80 @@ fun NoiseControlSettings(
     }
 }
 
+
+// Galaxy Buds style: a card with a row of round mode buttons, the active one filled with the accent colour
+@Composable
+internal fun OneUINoiseControl(
+    options: List<Triple<NoiseControlMode, Int, Int>>,
+    selectedMode: NoiseControlMode,
+    onSelect: (NoiseControlMode) -> Unit,
+    containerColor: Color = MaterialTheme.colorScheme.surface,
+    idleButtonColor: Color = MaterialTheme.colorScheme.secondaryContainer
+) {
+    val haptics = LocalHapticFeedback.current
+    Column {
+        OneUISectionHeader(stringResource(R.string.noise_control))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(containerColor, RoundedCornerShape(OneUICardRadius))
+                .padding(horizontal = 6.dp, vertical = 18.dp)
+                .selectableGroup(),
+            horizontalArrangement = Arrangement.SpaceEvenly
+        ) {
+            options.forEach { (mode, labelRes, iconRes) ->
+                val selected = mode == selectedMode
+                val container by animateColorAsState(
+                    if (selected) MaterialTheme.colorScheme.primary else idleButtonColor
+                )
+                val iconTint by animateColorAsState(
+                    if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(16.dp))
+                        .selectable(selected = selected, role = Role.RadioButton) {
+                            if (!selected) {
+                                haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                onSelect(mode)
+                            }
+                        }
+                        .padding(horizontal = 2.dp, vertical = 6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(if (options.size > 3) 54.dp else 60.dp)
+                            .background(container, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            bitmap = ImageBitmap.imageResource(iconRes),
+                            contentDescription = null,
+                            tint = iconTint,
+                            modifier = Modifier.size(34.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    val label = stringResource(labelRes)
+                    // One line per word, shrinking the text rather than breaking a word in the middle
+                    BasicText(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Center
+                        ),
+                        maxLines = label.trim().split(Regex("\\s+")).size.coerceAtMost(2),
+                        autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 13.sp, stepSize = 0.5.sp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+    }
+}
 
 @Preview
 @Composable

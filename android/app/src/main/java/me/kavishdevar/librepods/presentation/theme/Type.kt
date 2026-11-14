@@ -35,6 +35,7 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.DeviceFontFamilyName
 import androidx.compose.ui.text.googlefonts.GoogleFont
 import androidx.compose.ui.tooling.preview.Devices.PIXEL_9_PRO_XL
 import androidx.compose.ui.tooling.preview.Preview
@@ -414,4 +415,37 @@ private fun TypographyPreview() {
             }
         }
     }
+}
+
+// One UI Sans is exposed to apps as the "sec" device font family; other devices fall back to the default font
+private val oneUISans = FontFamily(
+    listOf(FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold).map {
+        Font(DeviceFontFamilyName("sec"), weight = it)
+    }
+)
+
+val OneUITypography = Typography().run {
+    val base = this
+    copy(
+        displayLarge = base.displayLarge.copy(fontFamily = oneUISans),
+        displayMedium = base.displayMedium.copy(fontFamily = oneUISans),
+        displaySmall = base.displaySmall.copy(fontFamily = oneUISans),
+        headlineLarge = base.headlineLarge.copy(fontFamily = oneUISans),
+        headlineMedium = base.headlineMedium.copy(fontFamily = oneUISans),
+        headlineSmall = base.headlineSmall.copy(fontFamily = oneUISans),
+        bodyLarge = base.bodyLarge.copy(fontFamily = oneUISans),
+        labelLarge = base.labelLarge.copy(fontFamily = oneUISans),
+    ).copy(
+        titleLarge = titleLarge.copy(fontFamily = oneUISans, fontSize = 22.sp, fontWeight = FontWeight.Bold),
+        titleMedium = titleMedium.copy(fontFamily = oneUISans, fontSize = 19.sp, fontWeight = FontWeight.Bold),
+        titleSmall = titleSmall.copy(fontFamily = oneUISans, fontSize = 20.sp, fontWeight = FontWeight.Bold),
+
+        bodyMedium = bodyMedium.copy(fontFamily = oneUISans, fontSize = 17.sp, lineHeight = 22.sp),
+        bodySmall = bodySmall.copy(fontFamily = oneUISans, fontSize = 14.sp, lineHeight = 18.sp),
+
+        labelMedium = labelMedium.copy(fontFamily = oneUISans, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Normal),
+        labelMediumEmphasized = labelMediumEmphasized.copy(fontFamily = oneUISans, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold),
+        labelSmall = labelSmall.copy(fontFamily = oneUISans, fontSize = 13.sp, lineHeight = 16.sp),
+        labelSmallEmphasized = labelSmallEmphasized.copy(fontFamily = oneUISans, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Bold)
+    )
 }

@@ -97,6 +97,18 @@ fun StyledScaffold(
     val hazeState = rememberHazeState(blurEnabled = true)
 
     when (LocalDesignSystem.current) {
+        DesignSystem.OneUI -> {
+            OneUIScaffold(
+                modifier = modifier,
+                visible = visible,
+                title = title,
+                showBackButton = showBackButton,
+                onNavigateBack = onNavigateBack,
+                actionButtons = actionButtons,
+                snackbarHostState = snackbarHostState,
+                content = content
+            )
+        }
         DesignSystem.Material -> {
             Scaffold(
                 containerColor = MaterialTheme.colorScheme.surfaceContainer,

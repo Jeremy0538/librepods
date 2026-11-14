@@ -98,9 +98,12 @@ fun ReleaseNotesScreen(
     val topPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
-    val m3eEnabled = LocalDesignSystem.current == DesignSystem.Material
+    val designSystem = LocalDesignSystem.current
 
-    LibrePodsTheme(m3eEnabled = true) {
+    // Material layout, but One UI keeps its own colours and font here too
+    LibrePodsTheme(
+        designSystem = if (LocalDesignSystem.current == DesignSystem.OneUI) DesignSystem.OneUI else DesignSystem.Material
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -207,7 +210,7 @@ fun ReleaseNotesScreen(
                                             density = LocalDensity.current.density * 0.8f,
                                             fontScale = LocalDensity.current.fontScale
                                         ),
-                                        LocalDesignSystem provides if (m3eEnabled) DesignSystem.Material else DesignSystem.Apple
+                                        LocalDesignSystem provides designSystem
                                     ) {
                                         updateItem.demoComposeable()
                                     }
