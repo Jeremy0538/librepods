@@ -19,6 +19,7 @@
 package me.kavishdevar.librepods.bluetooth
 
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
@@ -82,6 +83,9 @@ class BLEManager(private val context: Context) {
 
     private var mBluetoothLeScanner: BluetoothLeScanner? = null
     private var mScanCallback: ScanCallback? = null
+    // Whether the service wants a scan, independent of whether one is running right now:
+    // Android drops an app's scans when Bluetooth turns off and never restores them.
+    private var wantScanning = false
     private var airPodsStatusListener: AirPodsStatusListener? = null
     private val deviceStatusMap = mutableMapOf<String, AirPodsStatus>()
     private val verifiedAddresses = mutableSetOf<String>()
@@ -139,11 +143,40 @@ class BLEManager(private val context: Context) {
             val on = intent.action == Intent.ACTION_SCREEN_ON
             if (on == screenOn) return
             screenOn = on
-            if (mScanCallback != null) {
+            if (wantScanning) {
                 Log.d(TAG, "Screen ${if (on) "on" else "off"}, restarting BLE scan")
                 startScanning()
             }
         }
+    }
+
+    // Bluetooth off kills the scan without a callback; without this the status used for
+    // takeovers stayed empty until the app restarted (10 days after a quick-settings toggle).
+    private val bluetoothStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)) {
+                BluetoothAdapter.STATE_OFF -> {
+                    Log.d(TAG, "Bluetooth off, BLE scan is gone")
+                    mScanCallback = null
+                }
+                BluetoothAdapter.STATE_ON -> if (wantScanning) {
+                    Log.d(TAG, "Bluetooth on, restarting BLE scan")
+                    startScanning()
+                }
+            }
+        }
+    }
+
+    private fun registerReceivers() {
+        if (screenReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        context.registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        // A system broadcast: NOT_EXPORTED would filter it out on some builds.
+        context.registerReceiver(bluetoothStateReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), Context.RECEIVER_EXPORTED)
+        screenReceiverRegistered = true
     }
 
     fun setAirPodsStatusListener(listener: AirPodsStatusListener) {
@@ -154,6 +187,9 @@ class BLEManager(private val context: Context) {
     fun startScanning() {
         try {
             Log.d(TAG, "Starting BLE scanner")
+            wantScanning = true
+            // Before any early return, so Bluetooth coming back on can still start the scan.
+            registerReceivers()
 
             val btManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
             val btAdapter = btManager.adapter
@@ -217,15 +253,6 @@ class BLEManager(private val context: Context) {
             mBluetoothLeScanner?.startScan(listOf(scanFilter), scanSettings, mScanCallback)
             Log.d(TAG, "BLE scanner started successfully (screen ${if (screenOn) "on" else "off"})")
 
-            if (!screenReceiverRegistered) {
-                val filter = IntentFilter().apply {
-                    addAction(Intent.ACTION_SCREEN_ON)
-                    addAction(Intent.ACTION_SCREEN_OFF)
-                }
-                context.registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-                screenReceiverRegistered = true
-            }
-
             // A restart must not leave a second cleanup loop running.
             cleanupHandler.removeCallbacks(cleanupRunnable)
             cleanupHandler.postDelayed(cleanupRunnable, CLEANUP_INTERVAL_MS)
@@ -236,6 +263,7 @@ class BLEManager(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     fun stopScanning() {
+        wantScanning = false
         try {
             if (mBluetoothLeScanner != null && mScanCallback != null) {
                 Log.d(TAG, "Stopping BLE scanner")
@@ -246,6 +274,7 @@ class BLEManager(private val context: Context) {
             cleanupHandler.removeCallbacks(cleanupRunnable)
             if (screenReceiverRegistered) {
                 context.unregisterReceiver(screenReceiver)
+                context.unregisterReceiver(bluetoothStateReceiver)
                 screenReceiverRegistered = false
             }
         } catch (t: Throwable) {
