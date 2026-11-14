@@ -470,7 +470,9 @@ class BLEManager(private val context: Context) {
 
     private fun cleanupStaleDevices() {
         val now = System.currentTimeMillis()
-        val staleCutoff = now - STALE_DEVICE_TIMEOUT_MS
+        // With the screen off the scan only listens a fraction of the time, so the AirPods can
+        // go unheard for much longer without having left.
+        val staleCutoff = now - if (screenOn) STALE_DEVICE_TIMEOUT_MS else STALE_DEVICE_TIMEOUT_SCREEN_OFF_MS
         val hadDevices = deviceStatusMap.isNotEmpty()
 
         val staleDevices = deviceStatusMap.filter { it.value.lastSeen < staleCutoff }
@@ -575,6 +577,7 @@ class BLEManager(private val context: Context) {
         private const val TAG = "AirPodsBLE"
         private const val CLEANUP_INTERVAL_MS = 2000L
         private const val STALE_DEVICE_TIMEOUT_MS = 15000L
+        private const val STALE_DEVICE_TIMEOUT_SCREEN_OFF_MS = 60000L
         private const val LID_CLOSE_TIMEOUT_MS = 2500L
     }
 }

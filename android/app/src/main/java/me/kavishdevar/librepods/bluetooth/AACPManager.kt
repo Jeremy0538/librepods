@@ -217,7 +217,7 @@ class AACPManager {
     ) {
         // One entry per identifier: lookups return the first match, so a kept older value would win.
         controlCommandStatusList.removeAll { it.identifier == identifier }
-        controlCommandListeners[identifier]?.forEach { listener ->
+        controlCommandListeners[identifier]?.toList()?.forEach { listener ->
             listener.onControlCommandReceived(ControlCommand(identifier.value, value))
         }
         controlCommandStatusList.add(ControlCommandStatus(identifier, value))
@@ -1271,7 +1271,8 @@ class AACPManager {
     fun disconnected() {
         Log.d(TAG, "Disconnected, clearing state")
         controlCommandStatusList.clear()
-        controlCommandListeners.clear()
+        // Listeners stay registered: the UI registers them once and has to keep receiving
+        // updates after the AirPods reconnect.
         owns = false
         oldConnectedDevices = listOf()
         connectedDevices = listOf()

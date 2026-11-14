@@ -147,7 +147,9 @@ object MediaController {
             val isActive = audioManager.isMusicActive
             Log.d("MediaController", "Playback config changed, iPausedTheMedia: $iPausedTheMedia, isActive: $isActive, pausedForOtherDevice: $pausedForOtherDevice, lastKnownIsMusicActive: $lastKnownIsMusicActive")
 
-            if (!isActive && lastPlayWithReplay && now - lastPlayTime < 2500L) {
+            // Not when another device just took the AirPods: pressing play again would start a
+            // tug of war.
+            if (!isActive && lastPlayWithReplay && now - lastPlayTime < 2500L && !recentlyLostOwnership && !pausedForOtherDevice) {
                 Log.d("MediaController", "Music paused shortly after play with replay; retrying play")
                 lastPlayWithReplay = false
                 sendPlay()
@@ -201,7 +203,8 @@ object MediaController {
 
                 if (isActive) {
                     Log.d("MediaController", "Detected play while pausedForOtherDevice; attempting to take over")
-                    if (!recentlyLostOwnership && hasNewMusicOrMovie) {
+                    // Only a real start counts; music that was already playing is not a new one.
+                    if (!recentlyLostOwnership && hasNewMusicOrMovie && lastKnownIsMusicActive != true) {
                         pausedForOtherDevice = false
                         userPlayedTheMedia = true
                         if (!pausedWhileTakingOver) {

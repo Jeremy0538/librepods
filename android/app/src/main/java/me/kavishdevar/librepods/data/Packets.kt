@@ -172,17 +172,22 @@ class AirPodsNotifications {
             return data.joinToString("") { "%02x".format(it) }.startsWith("040004000400")
         }
 
+        // A null level means unknown: the component is reported as disconnected so it is left out.
         fun setBatteryDirect(
-            leftLevel: Int,
+            leftLevel: Int?,
             leftCharging: Boolean,
-            rightLevel: Int,
+            rightLevel: Int?,
             rightCharging: Boolean,
-            caseLevel: Int,
+            caseLevel: Int?,
             caseCharging: Boolean
         ) {
-            first = Battery(BatteryComponent.LEFT, leftLevel, if (leftCharging) BatteryStatus.CHARGING else BatteryStatus.NOT_CHARGING)
-            second = Battery(BatteryComponent.RIGHT, rightLevel, if (rightCharging) BatteryStatus.CHARGING else BatteryStatus.NOT_CHARGING)
-            case = Battery(BatteryComponent.CASE, caseLevel, if (caseCharging) BatteryStatus.CHARGING else BatteryStatus.NOT_CHARGING)
+            fun make(component: Int, level: Int?, charging: Boolean) = Battery(
+                component, level ?: 0,
+                if (level == null) BatteryStatus.DISCONNECTED else if (charging) BatteryStatus.CHARGING else BatteryStatus.NOT_CHARGING
+            )
+            first = make(BatteryComponent.LEFT, leftLevel, leftCharging)
+            second = make(BatteryComponent.RIGHT, rightLevel, rightCharging)
+            case = make(BatteryComponent.CASE, caseLevel, caseCharging)
         }
 
         fun setBattery(data: ByteArray) {

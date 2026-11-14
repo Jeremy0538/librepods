@@ -198,6 +198,12 @@ class AirPodsViewModel(
         private set
 
     fun init(service: AirPodsService, controlRepo: ControlCommandRepository, sharedPreferences: SharedPreferences, appContext: Context) {
+        // The activity binds again after a rotation or a restart. Initialising twice for the
+        // same service would stack duplicate listeners and receivers.
+        if (this::service.isInitialized) {
+            if (this.service === service) return
+            releaseObservers()
+        }
         this.service = service
         this.controlRepo = controlRepo
         this.sharedPreferences = sharedPreferences
@@ -268,12 +274,26 @@ class AirPodsViewModel(
     }
 
     override fun onCleared() {
+        if (this::service.isInitialized) releaseObservers()
+    }
+
+    private fun releaseObservers() {
         listeners.forEach { (id, listener) ->
             controlRepo.remove(id, listener)
         }
+        listeners.clear()
         service.aacpManager.customEqCallback = null
-        appContext.unregisterReceiver(broadcastReceiver)
+        try {
+            appContext.unregisterReceiver(broadcastReceiver)
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+        preferenceListener?.let { sharedPreferences.unregisterOnSharedPreferenceChangeListener(it) }
+        preferenceListener = null
     }
+
+    // Held in a field: SharedPreferences only keeps weak references to its listeners.
+    private var preferenceListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
 
     private fun loadName() {
         val name = sharedPreferences.getString("name", "AirPods Pro")!!
@@ -313,6 +333,7 @@ class AirPodsViewModel(
                 "dynamic_end_of_charge", "foss_upgraded", "premium_expiry_time" -> loadSharedPreferences()
             }
         }
+        preferenceListener = listener
         sharedPreferences.registerOnSharedPreferenceChangeListener(listener)
     }
 

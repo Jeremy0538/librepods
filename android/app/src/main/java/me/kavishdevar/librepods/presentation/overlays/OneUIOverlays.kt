@@ -627,7 +627,8 @@ class OneUIIslandWindow(private val appContext: Context) : IslandPopup {
         overlay.fallbackLevel.value = batteryPercentage
         overlay.showTakeBack.value = type == IslandType.MOVED_TO_OTHER_DEVICE && !reversed
         overlay.status.value = when (type) {
-            IslandType.CONNECTED, IslandType.TAKING_OVER -> appContext.getString(R.string.island_connected_text)
+            IslandType.CONNECTED -> appContext.getString(R.string.island_connected_text)
+            IslandType.TAKING_OVER -> appContext.getString(R.string.island_taking_over_text)
             IslandType.MOVED_TO_REMOTE -> appContext.getString(R.string.island_moved_to_remote_text)
             IslandType.MOVED_TO_OTHER_DEVICE ->
                 if (reversed) appContext.getString(R.string.island_moved_to_other_device_reversed_text)

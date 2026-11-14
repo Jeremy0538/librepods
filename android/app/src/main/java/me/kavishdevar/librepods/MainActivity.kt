@@ -123,7 +123,8 @@ class MainActivity : ComponentActivity() {
         } catch (e: Exception) {
             Log.e("MainActivity", "Error while unregistering receiver: $e")
         }
-        sendBroadcast(Intent(AirPodsNotifications.DISCONNECT_RECEIVERS))
+        // The service owns its receivers and removes them in its own onDestroy; telling it to
+        // drop them here broke the widget's phone battery after the activity was closed or rotated.
         super.onDestroy()
     }
 
@@ -219,8 +220,11 @@ fun Main() {
         )
     }
 
-    if (onboardingComplete) {
-        bindService()
+    // Bind once per composition instead of on every recomposition.
+    LaunchedEffect(Unit) {
+        if (onboardingComplete) {
+            bindService()
+        }
     }
 
     NavigationRoot(
