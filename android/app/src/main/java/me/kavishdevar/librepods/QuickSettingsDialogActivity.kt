@@ -93,6 +93,8 @@ import me.kavishdevar.librepods.data.AirPodsNotifications
 import me.kavishdevar.librepods.data.NoiseControlMode
 import me.kavishdevar.librepods.services.AirPodsService
 import me.kavishdevar.librepods.presentation.theme.LibrePodsTheme
+import me.kavishdevar.librepods.presentation.theme.DesignSystem
+import me.kavishdevar.librepods.presentation.theme.designSystem
 import me.kavishdevar.librepods.bluetooth.AACPManager
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.math.abs
@@ -111,27 +113,7 @@ class QuickSettingsDialogActivity : ComponentActivity() {
             isBound = true
             Log.d("QSActivity", "Service bound")
             setContent {
-                LibrePodsTheme {
-                    DraggableDismissBox(
-                        onDismiss = { finish() },
-                        onlyCollapseWhenClicked = {
-                            if (isNoiseControlExpandedState) {
-                                isNoiseControlExpandedState = false
-                                true
-                            } else {
-                                false
-                            }
-                        }
-                    ) {
-                        if (isBound && airPodsService != null) {
-                            NewControlCenterDialogContent(
-                                service = airPodsService,
-                                isNoiseControlExpanded = isNoiseControlExpandedState,
-                                onNoiseControlExpandedChange = { isNoiseControlExpandedState = it }
-                            )
-                        }
-                    }
-                }
+                QuickSettingsContent()
             }
         }
 
@@ -140,6 +122,42 @@ class QuickSettingsDialogActivity : ComponentActivity() {
             airPodsService = null
             Log.d("QSActivity", "Service unbound")
             finish()
+        }
+    }
+
+    @Composable
+    private fun QuickSettingsContent() {
+        val designSystem = remember { getSharedPreferences("settings", MODE_PRIVATE).designSystem() }
+        if (designSystem == DesignSystem.OneUI) {
+            // Nothing until the service is bound, so the panel slides in once with its real content
+            val service = airPodsService
+            if (isBound && service != null) {
+                LibrePodsTheme(designSystem = DesignSystem.OneUI) {
+                    OneUIQuickPanel(service = service, onDismiss = { finish() })
+                }
+            }
+            return
+        }
+        LibrePodsTheme {
+            DraggableDismissBox(
+                onDismiss = { finish() },
+                onlyCollapseWhenClicked = {
+                    if (isNoiseControlExpandedState) {
+                        isNoiseControlExpandedState = false
+                        true
+                    } else {
+                        false
+                    }
+                }
+            ) {
+                if (isBound && airPodsService != null) {
+                    NewControlCenterDialogContent(
+                        service = airPodsService,
+                        isNoiseControlExpanded = isNoiseControlExpandedState,
+                        onNoiseControlExpandedChange = { isNoiseControlExpandedState = it }
+                    )
+                }
+            }
         }
     }
 
@@ -155,27 +173,7 @@ class QuickSettingsDialogActivity : ComponentActivity() {
         }
 
         setContent {
-            LibrePodsTheme {
-                DraggableDismissBox(
-                    onDismiss = { finish() },
-                    onlyCollapseWhenClicked = {
-                        if (isNoiseControlExpandedState) {
-                            isNoiseControlExpandedState = false
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                ) {
-                    if (isBound && airPodsService != null) {
-                        NewControlCenterDialogContent(
-                            service = airPodsService,
-                            isNoiseControlExpanded = isNoiseControlExpandedState,
-                            onNoiseControlExpandedChange = { isNoiseControlExpandedState = it }
-                        )
-                    }
-                }
-            }
+            QuickSettingsContent()
         }
     }
 
@@ -359,7 +357,7 @@ fun NewControlCenterDialogContent(
         }
         val filter = IntentFilter(AirPodsNotifications.ANC_DATA)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            context.registerReceiver(ancReceiver, filter, Context.RECEIVER_EXPORTED)
+            context.registerReceiver(ancReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } else {
             context.registerReceiver(ancReceiver, filter)
         }

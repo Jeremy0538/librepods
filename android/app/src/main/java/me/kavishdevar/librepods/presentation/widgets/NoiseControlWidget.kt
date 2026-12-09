@@ -33,46 +33,51 @@ import me.kavishdevar.librepods.services.ServiceManager
 import kotlin.io.encoding.ExperimentalEncodingApi
 
 class NoiseControlWidget : AppWidgetProvider() {
+    companion object {
+        fun applyClickIntents(context: Context, views: RemoteViews) {
+            val offIntent = Intent(context, NoiseControlWidget::class.java).apply {
+                action = "ACTION_SET_ANC_MODE"
+                putExtra("ANC_MODE", 1)
+            }
+            val transparencyIntent = Intent(context, NoiseControlWidget::class.java).apply {
+                action = "ACTION_SET_ANC_MODE"
+                putExtra("ANC_MODE", 3)
+            }
+            val adaptiveIntent = Intent(context, NoiseControlWidget::class.java).apply {
+                action = "ACTION_SET_ANC_MODE"
+                putExtra("ANC_MODE", 4)
+            }
+            val ancIntent = Intent(context, NoiseControlWidget::class.java).apply {
+                action = "ACTION_SET_ANC_MODE"
+                putExtra("ANC_MODE", 2)
+            }
+
+            views.setOnClickPendingIntent(
+                R.id.widget_off_button,
+                PendingIntent.getBroadcast(context, 0, offIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            )
+            views.setOnClickPendingIntent(
+                R.id.widget_transparency_button,
+                PendingIntent.getBroadcast(context, 1, transparencyIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            )
+            views.setOnClickPendingIntent(
+                R.id.widget_adaptive_button,
+                PendingIntent.getBroadcast(context, 2, adaptiveIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            )
+            views.setOnClickPendingIntent(
+                R.id.widget_anc_button,
+                PendingIntent.getBroadcast(context, 3, ancIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            )
+        }
+    }
+
     override fun onUpdate(
         context: Context,
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
         val views = RemoteViews(context.packageName, R.layout.noise_control_widget)
-
-        val offIntent = Intent(context, NoiseControlWidget::class.java).apply {
-            action = "ACTION_SET_ANC_MODE"
-            putExtra("ANC_MODE", 1)
-        }
-        val transparencyIntent = Intent(context, NoiseControlWidget::class.java).apply {
-            action = "ACTION_SET_ANC_MODE"
-            putExtra("ANC_MODE", 3)
-        }
-        val adaptiveIntent = Intent(context, NoiseControlWidget::class.java).apply {
-            action = "ACTION_SET_ANC_MODE"
-            putExtra("ANC_MODE", 4)
-        }
-        val ancIntent = Intent(context, NoiseControlWidget::class.java).apply {
-            action = "ACTION_SET_ANC_MODE"
-            putExtra("ANC_MODE", 2)
-        }
-
-        views.setOnClickPendingIntent(
-            R.id.widget_off_button,
-            PendingIntent.getBroadcast(context, 0, offIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        )
-        views.setOnClickPendingIntent(
-            R.id.widget_transparency_button,
-            PendingIntent.getBroadcast(context, 1, transparencyIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        )
-        views.setOnClickPendingIntent(
-            R.id.widget_adaptive_button,
-            PendingIntent.getBroadcast(context, 2, adaptiveIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        )
-        views.setOnClickPendingIntent(
-            R.id.widget_anc_button,
-            PendingIntent.getBroadcast(context, 3, ancIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        )
+        applyClickIntents(context, views)
         ServiceManager.getService()?.updateNoiseControlWidget()
         appWidgetManager.updateAppWidget(appWidgetIds, views)
     }

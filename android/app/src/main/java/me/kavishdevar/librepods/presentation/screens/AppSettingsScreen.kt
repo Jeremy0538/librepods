@@ -119,7 +119,7 @@ fun AppSettingsScreen(
     val subjectFocusRequester = remember { FocusRequester() }
     val descriptionFocusRequester = remember { FocusRequester() }
 
-    val m3eEnabled = LocalDesignSystem.current == DesignSystem.Material
+    val m3eEnabled = LocalDesignSystem.current != DesignSystem.Apple
     val topPadding = if (m3eEnabled) 16.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 84.dp
     val bottomPadding = if (m3eEnabled) 0.dp else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 12.dp
 
@@ -185,13 +185,20 @@ fun AppSettingsScreen(
             }
         }
 
-        StyledToggle(
-            title = stringResource(R.string.appearance),
-            label = stringResource(R.string.use_material3e),
-            checked = state.m3eEnabled,
-            onCheckedChange = viewModel::setm3eEnabled,
-            enabled = state.isPremium
-        )
+        StyledList(title = stringResource(R.string.appearance)) {
+            listOf(
+                DesignSystem.OneUI to R.string.design_one_ui,
+                DesignSystem.Material to R.string.material3e,
+                DesignSystem.Apple to R.string.design_apple
+            ).forEach { (designSystem, labelRes) ->
+                StyledListItem(
+                    name = stringResource(labelRes),
+                    selected = state.designSystem == designSystem,
+                    onClick = { viewModel.setDesignSystem(designSystem) },
+                    enabled = state.isPremium
+                )
+            }
+        }
 
         if (state.connectionSuccessful) {
             StyledToggle(
@@ -338,6 +345,13 @@ fun AppSettingsScreen(
                     checked = state.takeoverWhenMediaStart,
                     onCheckedChange = viewModel::setTakeoverWhenMediaStart,
                     enabled = state.isPremium
+                )
+                StyledToggle(
+                    label = stringResource(R.string.takeover_untyped_media),
+                    description = stringResource(R.string.takeover_untyped_media_desc),
+                    checked = state.takeoverUntypedMedia,
+                    onCheckedChange = viewModel::setTakeoverUntypedMedia,
+                    enabled = state.isPremium && state.takeoverWhenMediaStart
                 )
             }
 

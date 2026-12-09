@@ -16,6 +16,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.IconButton
 import androidx.compose.ui.res.stringResource
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import me.kavishdevar.librepods.R
@@ -48,7 +50,8 @@ fun NavigationRoot(
 
     val state by airPodsViewModel.uiState.collectAsState()
 
-    val m3eEnabled = LocalDesignSystem.current == DesignSystem.Material
+    val m3eEnabled = LocalDesignSystem.current != DesignSystem.Apple
+    val oneUI = LocalDesignSystem.current == DesignSystem.OneUI
 
     val title = when (currentScreen) {
         Screen.Onboarding -> ""
@@ -79,7 +82,15 @@ fun NavigationRoot(
     val actionButtons = when (currentScreen) {
         Screen.AirPodsSettings -> listOf<@Composable (backdrop: LayerBackdrop) -> Unit>(
                 { scaffoldBackdrop ->
-                    if (m3eEnabled) {
+                    if (oneUI) {
+                        IconButton(onClick = { backStack.add(Screen.AppSettings) }) {
+                            Icon(
+                                imageVector = Icons.Outlined.Settings,
+                                contentDescription = "settings",
+                                tint = MaterialTheme.colorScheme.onBackground
+                            )
+                        }
+                    } else if (m3eEnabled) {
                         FilledTonalIconButton(
                             onClick = { backStack.add(Screen.AppSettings) },
                             modifier = Modifier
@@ -104,7 +115,17 @@ fun NavigationRoot(
             )
         Screen.HeadTracking -> listOf<@Composable (backdrop: LayerBackdrop) -> Unit>(
             { scaffoldBackdrop ->
-                if (m3eEnabled) {
+                if (oneUI) {
+                    IconButton(
+                        onClick = { if (state.headTrackingActive) airPodsViewModel.stopHeadTracking() else airPodsViewModel.startHeadTracking() }
+                    ) {
+                        Icon(
+                            imageVector = if (state.headTrackingActive) MaterialIcons.pause else Icons.Default.PlayArrow,
+                            contentDescription = "Play/Pause",
+                            tint = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+                } else if (m3eEnabled) {
                     FilledTonalIconToggleButton(
                         checked = state.headTrackingActive,
                         onCheckedChange = { if (it) airPodsViewModel.startHeadTracking() else airPodsViewModel.stopHeadTracking() },

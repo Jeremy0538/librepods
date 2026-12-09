@@ -49,6 +49,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.draw.alpha
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -78,6 +82,26 @@ fun StyledToggle(
     onCheckedChange: (Boolean) -> Unit,
     header: Boolean = false
 ) {
+    if (LocalDesignSystem.current == DesignSystem.OneUI) {
+        Column(modifier = Modifier.padding(vertical = if (header) 4.dp else 0.dp)) {
+            title?.let { OneUISectionHeader(it) }
+            StyledToggleContent(
+                label = label,
+                description = if (header) null else description,
+                checked = checked,
+                enabled = enabled,
+                onCheckedChange = onCheckedChange,
+                index = 0,
+                count = 1,
+                header = header
+            )
+            if (header && description != null) {
+                OneUIDescription(description)
+            }
+        }
+        return
+    }
+
     val m3eEnabled = LocalDesignSystem.current == DesignSystem.Material
     Column(modifier = Modifier.padding(vertical = 12.dp)) {
         title?.let {
@@ -181,7 +205,60 @@ private fun StyledToggleContent(
 
     val m3eEnabled = LocalDesignSystem.current == DesignSystem.Material
 
-    if (m3eEnabled) {
+    if (LocalDesignSystem.current == DesignSystem.OneUI) {
+        val shape = oneUIItemShape(index, count)
+        // The One UI "main switch" is a tinted bar that turns accent-coloured when on
+        val background by animateColorAsState(
+            if (header && currentChecked) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(background, shape)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .toggleable(value = currentChecked, enabled = enabled, role = Role.Switch) {
+                        haptics.performHapticFeedback(if (it) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
+                        onCheckedChange(it)
+                    }
+                    .heightIn(min = if (header) 68.dp else 62.dp)
+                    .padding(horizontal = if (header) 24.dp else 20.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 16.dp)
+                        .alpha(if (enabled) 1f else 0.4f)
+                ) {
+                    Text(
+                        text = label,
+                        style = if (header) MaterialTheme.typography.labelMediumEmphasized else MaterialTheme.typography.bodyMedium,
+                        color = if (header && currentChecked) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                    )
+                    if (description != null) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                OneUISwitch(
+                    checked = currentChecked,
+                    onCheckedChange = null,
+                    enabled = enabled
+                )
+            }
+            if (index + 1 != count) {
+                OneUIDivider()
+            }
+        }
+    } else if (m3eEnabled) {
         val defaultShape = when {
             count == 1 -> RoundedCornerShape(24.dp)
 

@@ -97,19 +97,23 @@
             </intent-filter> -->
         </activity>
 
+        <!-- Long-pressing the quick settings tile opens this panel; tapping the tile cycles the listening mode -->
         <activity
             android:name=".QuickSettingsDialogActivity"
-            android:exported="false"
+            android:exported="true"
             android:theme="@style/Theme.TransparentDialog"
             android:launchMode="singleTask"
             android:excludeFromRecents="true"
-            android:taskAffinity=""
-             />
+            android:taskAffinity="">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
+            </intent-filter>
+        </activity>
 
         <service
             android:name=".services.AirPodsService"
             android:enabled="true"
-            android:exported="true"
+            android:exported="false"
             android:foregroundServiceType="connectedDevice"
             android:permission="android.permission.BLUETOOTH_CONNECT" />
         <service

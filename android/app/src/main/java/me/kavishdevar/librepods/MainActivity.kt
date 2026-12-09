@@ -46,6 +46,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.edit
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.google.accompanist.permissions.ExperimentalPermissionsApi
 import com.google.android.play.core.review.ReviewManagerFactory
@@ -54,6 +55,8 @@ import me.kavishdevar.librepods.data.AirPodsNotifications
 import me.kavishdevar.librepods.data.ControlCommandRepository
 import me.kavishdevar.librepods.presentation.navigation.NavigationRoot
 import me.kavishdevar.librepods.presentation.theme.LibrePodsTheme
+import me.kavishdevar.librepods.presentation.theme.DESIGN_SYSTEM_PREF
+import me.kavishdevar.librepods.presentation.theme.designSystem
 import me.kavishdevar.librepods.presentation.viewmodel.AirPodsViewModel
 import me.kavishdevar.librepods.services.AirPodsService
 import me.kavishdevar.librepods.utils.XposedState
@@ -81,11 +84,11 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val sharedPreferences = LocalContext.current.getSharedPreferences("settings", MODE_PRIVATE)
-            val m3eEnabled = remember { mutableStateOf(sharedPreferences.getBoolean("m3e_enabled", true)) }
+            val designSystem = remember { mutableStateOf(sharedPreferences.designSystem()) }
 
             val sharedPreferenceChangeListener = SharedPreferences.OnSharedPreferenceChangeListener { sharedPreferences, key ->
                 when (key) {
-                    "m3e_enabled" -> m3eEnabled.value = sharedPreferences.getBoolean(key, true)
+                    "m3e_enabled", DESIGN_SYSTEM_PREF -> designSystem.value = sharedPreferences.designSystem()
                 }
             }
 
@@ -96,7 +99,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             LibrePodsTheme(
-                m3eEnabled = m3eEnabled.value
+                designSystem = designSystem.value
             ) {
 //                For demo screenshots
 //                val windowInsetsController = WindowCompat.getInsetsController(window, window.decorView)
@@ -121,7 +124,8 @@ class MainActivity : ComponentActivity() {
         } catch (e: Exception) {
             Log.e("MainActivity", "Error while unregistering receiver: $e")
         }
-        sendBroadcast(Intent(AirPodsNotifications.DISCONNECT_RECEIVERS))
+        // The service owns its receivers and removes them in its own onDestroy; telling it to
+        // drop them here broke the widget's phone battery after the activity was closed or rotated.
         super.onDestroy()
     }
 
@@ -217,8 +221,15 @@ fun Main() {
         )
     }
 
-    if (onboardingComplete) {
-        bindService()
+    // Bind on every start until the service is connected: onStop unbinds, and a bind still pending when the
+    // activity stopped is dropped, which left the app on the loading screen (the composition survives a restart).
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            if (onboardingComplete && airPodsService.value == null) {
+                bindService()
+            }
+        }
     }
 
     NavigationRoot(

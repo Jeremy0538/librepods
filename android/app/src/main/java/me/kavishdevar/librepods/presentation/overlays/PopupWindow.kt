@@ -55,7 +55,7 @@ import me.kavishdevar.librepods.data.BatteryStatus
 class PopupWindow(
     private val context: Context,
     private val onCloseCallback: () -> Unit = {}
-) {
+) : ConnectionPopup {
     private val mView: View
     private var isClosing = false
     private var autoCloseHandler = Handler(Looper.getMainLooper())
@@ -130,7 +130,7 @@ class PopupWindow(
     }
 
     @SuppressLint("InlinedApi", "SetTextI18s")
-    fun open(name: String = "AirPods Pro", batteryNotification: AirPodsNotifications.BatteryNotification) {
+    override fun open(name: String, batteryNotification: AirPodsNotifications.BatteryNotification) {
         try {
             if (mView.windowToken == null && mView.parent == null && !isClosing) {
                 mView.findViewById<TextView>(R.id.name).text = name
@@ -197,7 +197,7 @@ class PopupWindow(
 
         val filter = IntentFilter(AirPodsNotifications.BATTERY_DATA)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            context.registerReceiver(batteryUpdateReceiver, filter, Context.RECEIVER_EXPORTED)
+            context.registerReceiver(batteryUpdateReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } else {
             context.registerReceiver(batteryUpdateReceiver, filter)
         }
@@ -250,7 +250,7 @@ class PopupWindow(
         updateBatteryStatusFromList(batteryStatus)
     }
 
-    fun close() {
+    override fun close() {
         try {
             if (isClosing) return
             isClosing = true

@@ -234,6 +234,68 @@ fun StyledSlider(
     count: Int = 1
 ) {
     when (LocalDesignSystem.current) {
+        DesignSystem.OneUI -> {
+            val shape = oneUIItemShape(index, count)
+            Column {
+                label?.let { OneUISectionHeader(it) }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(shape)
+                        .background(MaterialTheme.colorScheme.surface, shape)
+                        .padding(horizontal = 20.dp, vertical = 14.dp)
+                ) {
+                    description?.let {
+                        Text(
+                            text = it,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(Modifier.height(4.dp))
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        startIcon?.let {
+                            Text(it, fontFamily = FontFamily(Font(R.font.sf_pro)), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.width(12.dp))
+                        }
+                        OneUISlider(
+                            modifier = Modifier.weight(1f),
+                            value = value,
+                            onValueChange = { newValue ->
+                                onValueChange(
+                                    if (snapPoints.isNotEmpty()) snapIfClose(newValue, snapPoints, snapThreshold)
+                                    else newValue
+                                )
+                            },
+                            valueRange = valueRange,
+                            enabled = enabled
+                        )
+                        endIcon?.let {
+                            Spacer(Modifier.width(12.dp))
+                            Text(it, fontFamily = FontFamily(Font(R.font.sf_pro)), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    if (startLabel != null || endLabel != null) {
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            startLabel?.let {
+                                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Spacer(Modifier.weight(1f))
+                            endLabel?.let {
+                                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+                if (index + 1 != count) {
+                    OneUIDivider()
+                }
+            }
+        }
+
         DesignSystem.Material -> {
             val defaultShape = when {
                 count == 1 -> RoundedCornerShape(24.dp)

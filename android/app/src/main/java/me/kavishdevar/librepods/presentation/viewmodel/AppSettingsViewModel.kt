@@ -1,5 +1,8 @@
 package me.kavishdevar.librepods.presentation.viewmodel
 
+import me.kavishdevar.librepods.presentation.theme.DESIGN_SYSTEM_PREF
+import me.kavishdevar.librepods.presentation.theme.DesignSystem
+import me.kavishdevar.librepods.presentation.theme.designSystem
 import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
@@ -26,6 +29,7 @@ data class AppSettingsUiState(
     val takeoverWhenCall: Boolean = false,
     val takeoverWhenRingingCall: Boolean = false,
     val takeoverWhenMediaStart: Boolean = false,
+    val takeoverUntypedMedia: Boolean = true,
     val useAlternateHeadTrackingPackets: Boolean = true,
     val conversationalAwarenessVolume: Float = 43f,
     val showCameraDialog: Boolean = false,
@@ -37,7 +41,8 @@ data class AppSettingsUiState(
     val showBottomSheetPopup: Boolean = true,
     val showIslandPopup: Boolean = true,
     val timeUntilFOSSPremiumExpiry: Long = 0L,
-    val m3eEnabled: Boolean = false
+    val m3eEnabled: Boolean = false,
+    val designSystem: DesignSystem = DesignSystem.Material
 )
 
 class AppSettingsViewModel(application: Application) : AndroidViewModel(application) {
@@ -145,6 +150,7 @@ class AppSettingsViewModel(application: Application) : AndroidViewModel(applicat
                 takeoverWhenCall = sharedPreferences.getBoolean("takeover_when_call", false),
                 takeoverWhenRingingCall = sharedPreferences.getBoolean("takeover_when_ringing_call", false),
                 takeoverWhenMediaStart = sharedPreferences.getBoolean("takeover_when_media_start", false),
+                takeoverUntypedMedia = sharedPreferences.getBoolean("takeover_untyped_media", true),
                 useAlternateHeadTrackingPackets = sharedPreferences.getBoolean("use_alternate_head_tracking_packets", true),
                 conversationalAwarenessVolume = sharedPreferences.getInt("conversational_awareness_volume", 43).toFloat(),
                 cameraPackageValue = sharedPreferences.getString("custom_camera_package", "") ?: "",
@@ -152,7 +158,8 @@ class AppSettingsViewModel(application: Application) : AndroidViewModel(applicat
                 connectionSuccessful = sharedPreferences.getBoolean("connection_successful", false),
                 showBottomSheetPopup = sharedPreferences.getBoolean("show_bottom_sheet_popup", true),
                 showIslandPopup = sharedPreferences.getBoolean("show_island_popup", true),
-                m3eEnabled = sharedPreferences.getBoolean("m3e_enabled", true)
+                m3eEnabled = sharedPreferences.getBoolean("m3e_enabled", true),
+                designSystem = sharedPreferences.designSystem()
             )
         }
     }
@@ -207,6 +214,11 @@ class AppSettingsViewModel(application: Application) : AndroidViewModel(applicat
         _uiState.update { it.copy(takeoverWhenMediaStart = enabled) }
     }
 
+    fun setTakeoverUntypedMedia(enabled: Boolean) {
+        sharedPreferences.edit { putBoolean("takeover_untyped_media", enabled) }
+        _uiState.update { it.copy(takeoverUntypedMedia = enabled) }
+    }
+
     fun setUseAlternateHeadTrackingPackets(enabled: Boolean) {
         sharedPreferences.edit { putBoolean("use_alternate_head_tracking_packets", enabled) }
         _uiState.update { it.copy(useAlternateHeadTrackingPackets = enabled) }
@@ -251,6 +263,14 @@ class AppSettingsViewModel(application: Application) : AndroidViewModel(applicat
     fun setShowIslandPopup(enabled: Boolean) {
         sharedPreferences.edit { putBoolean("show_island_popup", enabled) }
         _uiState.update { it.copy(showIslandPopup = enabled) }
+    }
+
+    fun setDesignSystem(designSystem: DesignSystem) {
+        sharedPreferences.edit {
+            putString(DESIGN_SYSTEM_PREF, designSystem.name)
+            putBoolean("m3e_enabled", designSystem == DesignSystem.Material)
+        }
+        _uiState.update { it.copy(designSystem = designSystem, m3eEnabled = designSystem == DesignSystem.Material) }
     }
 
     fun setm3eEnabled(enabled: Boolean) {

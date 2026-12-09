@@ -36,6 +36,10 @@ import android.bluetooth.BluetoothHeadset
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothSocket
+import java.io.IOException
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.ContentResolver
@@ -77,9 +81,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withTimeout
 import me.kavishdevar.librepods.BuildConfig
 import me.kavishdevar.librepods.MainActivity
 import me.kavishdevar.librepods.R
@@ -104,6 +106,12 @@ import me.kavishdevar.librepods.data.isHeadTrackingData
 import me.kavishdevar.librepods.presentation.overlays.IslandType
 import me.kavishdevar.librepods.presentation.overlays.IslandWindow
 import me.kavishdevar.librepods.presentation.overlays.PopupWindow
+import me.kavishdevar.librepods.presentation.overlays.ConnectionPopup
+import me.kavishdevar.librepods.presentation.overlays.IslandPopup
+import me.kavishdevar.librepods.presentation.overlays.OneUIIslandWindow
+import me.kavishdevar.librepods.presentation.overlays.OneUIPopupWindow
+import me.kavishdevar.librepods.presentation.theme.DesignSystem
+import me.kavishdevar.librepods.presentation.theme.designSystem
 import me.kavishdevar.librepods.presentation.widgets.BatteryWidget
 import me.kavishdevar.librepods.presentation.widgets.NoiseControlWidget
 import me.kavishdevar.librepods.utils.GestureDetector
@@ -132,7 +140,6 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
-import kotlin.time.Duration.Companion.milliseconds
 
 private const val TAG = "AirPodsService"
 
@@ -241,12 +248,24 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         }
     }
 
+    private var lastAutoConnectAt = 0L
+    private val AUTO_CONNECT_COOLDOWN_MS = 15_000L
+
     private val bleStatusListener = object : BLEManager.AirPodsStatusListener {
         @SuppressLint("NewApi")
         override fun onDeviceStatusChanged(
             device: BLEManager.AirPodsStatus, previousStatus: BLEManager.AirPodsStatus?
         ) {
-            if (device.connectionState == "Disconnected" && BluetoothConnectionManager.aacpSocket?.isConnected != true) { // should never happen unless android messes up and sends us a stale broadcast
+            // Free AirPods are only picked up when the user allows it and is wearing them, and not
+            // on every advertisement: otherwise the phone grabs them the moment another device
+            // lets go, or keeps paging a closed case.
+            val now = System.currentTimeMillis()
+            if (device.connectionState == "Disconnected" && BluetoothConnectionManager.aacpSocket?.isConnected != true
+                && config.takeoverWhenDisconnected
+                && (device.isLeftInEar || device.isRightInEar)
+                && now - lastAutoConnectAt > AUTO_CONNECT_COOLDOWN_MS
+            ) {
+                lastAutoConnectAt = now
                 Log.d(TAG, "Seems no device has taken over, we will.")
                 val bluetoothManager = getSystemService(BluetoothManager::class.java)
                 val bluetoothAdapter = bluetoothManager.adapter
@@ -283,34 +302,57 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
         override fun onLidStateChanged(
             lidOpen: Boolean,
+            fromTimeout: Boolean,
         ) {
             if (lidOpen) {
                 Log.d(TAG, "Lid opened")
+                // Fill in the levels from this advertisement first so the popup doesn't show stale ones.
+                if (BluetoothConnectionManager.aacpSocket?.isConnected != true) {
+                    updateBatteryFromBle()
+                }
+                // Buds being worn advertise the lid as open too; the popup is for opening the case.
+                val status = bleManager.getMostRecentStatus()
+                if (status?.isLeftInEar == true || status?.isRightInEar == true) {
+                    Log.d(TAG, "Lid reported open with a bud in an ear, no popup")
+                    return
+                }
                 showPopup(
                     this@AirPodsService,
                     getSharedPreferences("settings", MODE_PRIVATE).getString("name", "AirPods Pro")
                         ?: "AirPods"
                 )
-                if (BluetoothConnectionManager.aacpSocket?.isConnected == true) return
-                val leftLevel = bleManager.getMostRecentStatus()?.leftBattery ?: 0
-                val rightLevel = bleManager.getMostRecentStatus()?.rightBattery ?: 0
-                val caseLevel = bleManager.getMostRecentStatus()?.caseBattery ?: 0
-                val leftCharging = bleManager.getMostRecentStatus()?.isLeftCharging
-                val rightCharging = bleManager.getMostRecentStatus()?.isRightCharging
-                val caseCharging = bleManager.getMostRecentStatus()?.isCaseCharging
-
-                batteryNotification.setBatteryDirect(
-                    leftLevel = leftLevel,
-                    leftCharging = leftCharging == true,
-                    rightLevel = rightLevel,
-                    rightCharging = rightCharging == true,
-                    caseLevel = caseLevel,
-                    caseCharging = caseCharging == true
-                )
-                sendBatteryBroadcast()
+            } else if (fromTimeout) {
+                // Advertisements can be seconds apart with the lid open, so silence alone isn't a
+                // reason to close the popup or to show it again.
+                Log.d(TAG, "Lid presumed closed (no advertisements)")
             } else {
                 Log.d(TAG, "Lid closed")
+                popupWindow?.close()
+                popupWindow = null
+                // Otherwise the popup only shows again after the AirPods disconnect from this phone,
+                // which never happens while they're used with another device.
+                popupShown = false
             }
+        }
+
+        private fun updateBatteryFromBle() {
+            // Unknown levels stay null, so they show as missing instead of as 0%.
+            val leftLevel = bleManager.getMostRecentStatus()?.leftBattery
+            val rightLevel = bleManager.getMostRecentStatus()?.rightBattery
+            val caseLevel = bleManager.getMostRecentStatus()?.caseBattery
+            val leftCharging = bleManager.getMostRecentStatus()?.isLeftCharging
+            val rightCharging = bleManager.getMostRecentStatus()?.isRightCharging
+            val caseCharging = bleManager.getMostRecentStatus()?.isCaseCharging
+
+            batteryNotification.setBatteryDirect(
+                leftLevel = leftLevel,
+                leftCharging = leftCharging == true,
+                rightLevel = rightLevel,
+                rightCharging = rightCharging == true,
+                caseLevel = caseLevel,
+                caseCharging = caseCharging == true
+            )
+            sendBatteryBroadcast()
         }
 
         override fun onEarStateChanged(
@@ -347,6 +389,8 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
         override fun onDeviceDisappeared() {
             Log.d(TAG, "All disappeared")
+            // A closed case may stop advertising before the lid-closed state is seen.
+            popupShown = false
             updateNotificationContent(
                 false
             )
@@ -573,7 +617,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(externalBroadcastReceiver, externalBroadcastFilter, RECEIVER_EXPORTED)
+            registerReceiver(externalBroadcastReceiver, externalBroadcastFilter, RECEIVER_NOT_EXPORTED)
         } else {
             @Suppress("UnspecifiedRegisterReceiverFlag") registerReceiver(
                 externalBroadcastReceiver, externalBroadcastFilter
@@ -602,9 +646,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                         val leAvailableForAudio =
                             bleManager.getMostRecentStatus()?.isLeftInEar == true || bleManager.getMostRecentStatus()?.isRightInEar == true
 //                        if ((CrossDevice.isAvailable && !isConnectedLocally && earDetectionNotification.status.contains(0x00)) || leAvailableForAudio) CoroutineScope(Dispatchers.IO).launch {
-                        if (leAvailableForAudio) runBlocking {
-                            takeOver("call")
-                        }
+                        if (leAvailableForAudio) takeOver("call")
                         if (config.headGestures) {
                             handleIncomingCall()
                         }
@@ -620,10 +662,14 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                             takeOver("call")
                         }
                         isInCall = true
+                        handleIncomingCallOnceConnected = false
                     }
 
                     TelephonyManager.CALL_STATE_IDLE -> {
                         isInCall = false
+                        // Otherwise the next connection would start answering by head gesture
+                        // without a ringing call.
+                        handleIncomingCallOnceConnected = false
                         gestureDetector?.stopDetection()
                     }
                 }
@@ -639,7 +685,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             batteryChangedIntentFilter.addAction(AirPodsNotifications.DISCONNECT_RECEIVERS)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 registerReceiver(
-                    BatteryChangedIntentReceiver, batteryChangedIntentFilter, RECEIVER_EXPORTED
+                    BatteryChangedIntentReceiver, batteryChangedIntentFilter, RECEIVER_NOT_EXPORTED
                 )
             } else {
                 @Suppress("UnspecifiedRegisterReceiverFlag") registerReceiver(
@@ -702,7 +748,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                 }
             }
         }
-        val showIslandReceiver = object : BroadcastReceiver() {
+        showIslandReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 if (intent?.action == "me.kavishdevar.librepods.cross_device_island") {
                     showIsland(
@@ -729,7 +775,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(showIslandReceiver, showIslandIntentFilter, RECEIVER_EXPORTED)
+            registerReceiver(showIslandReceiver, showIslandIntentFilter, RECEIVER_NOT_EXPORTED)
         } else {
             @Suppress("UnspecifiedRegisterReceiverFlag") registerReceiver(
                 showIslandReceiver, showIslandIntentFilter
@@ -742,7 +788,9 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(connectionReceiver, deviceIntentFilter, RECEIVER_EXPORTED)
+            registerReceiver(connectionReceiver, deviceIntentFilter, RECEIVER_NOT_EXPORTED)
+            // Bluetooth broadcasts come from the Bluetooth app, not the system process, and a
+            // not-exported receiver never gets them. They are protected, so apps can't fake them.
             registerReceiver(bluetoothReceiver, serviceIntentFilter, RECEIVER_EXPORTED)
         } else {
             @Suppress("UnspecifiedRegisterReceiverFlag") registerReceiver(
@@ -941,7 +989,9 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                         MediaController.recentlyLostOwnership = false
                     }, 3000)
                     Log.d(TAG, "ownership lost")
-                    MediaController.sendPause()
+                    // Forced: music the user started here would otherwise keep playing, and its
+                    // next track change would count as a new start and pull the AirPods back.
+                    MediaController.sendPause(force = true)
                     MediaController.pausedForOtherDevice = true
                     otherDeviceTookOver = true
                     disconnectAudio(
@@ -999,7 +1049,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                         otherDeviceName = senderName
                     )
                 }
-                MediaController.sendPause()
+                MediaController.sendPause(force = true)
             }
 
             override fun onShowNearbyUI(sender: String) {
@@ -1314,8 +1364,24 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         }
     }
 
+    // Only one receiver may be waiting at a time. One left over from a failed connection would
+    // otherwise press play whenever the AirPods connect later on.
+    private var a2dpConnectionStateReceiver: BroadcastReceiver? = null
+
+    private fun unregisterA2dpConnectionReceiver() {
+        a2dpConnectionStateReceiver?.let {
+            try {
+                unregisterReceiver(it)
+            } catch (e: IllegalArgumentException) {
+                Log.w(TAG, "A2DP connection receiver was not registered")
+            }
+        }
+        a2dpConnectionStateReceiver = null
+    }
+
     private fun registerA2dpConnectionReceiver() {
-        val a2dpConnectionStateReceiver = object : BroadcastReceiver() {
+        unregisterA2dpConnectionReceiver()
+        val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 if (intent.action == "android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED") {
                     val state = intent.getIntExtra(
@@ -1335,10 +1401,11 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                     if (state == BluetoothProfile.STATE_CONNECTED && previousState != BluetoothProfile.STATE_CONNECTED && device?.address == this@AirPodsService.device?.address) {
 
                         Log.d("MediaController", "A2DP connected, sending play command")
+                        takeoverHandler.removeCallbacks(takeoverFallback)
                         MediaController.sendPlay()
                         MediaController.iPausedTheMedia = false
 
-                        context.unregisterReceiver(this)
+                        unregisterA2dpConnectionReceiver()
                     }
                 }
             }
@@ -1347,10 +1414,12 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         val a2dpIntentFilter =
             IntentFilter("android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(a2dpConnectionStateReceiver, a2dpIntentFilter, RECEIVER_EXPORTED)
+            // Sent by the Bluetooth app: not-exported would never receive it (see bluetoothReceiver).
+            registerReceiver(receiver, a2dpIntentFilter, RECEIVER_EXPORTED)
         } else {
-            registerReceiver(a2dpConnectionStateReceiver, a2dpIntentFilter)
+            registerReceiver(receiver, a2dpIntentFilter)
         }
+        a2dpConnectionStateReceiver = receiver
     }
 
     private fun initializeConfig() {
@@ -1656,6 +1725,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
 
     var popupShown = false
+    private var popupWindow: ConnectionPopup? = null
     fun showPopup(service: Service, name: String) {
         if (!sharedPreferences.getBoolean("show_bottom_sheet_popup", true)) {
             return
@@ -1667,13 +1737,16 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         if (popupShown) {
             return
         }
-        val popupWindow = PopupWindow(service.applicationContext)
-        popupWindow.open(name, batteryNotification)
+        popupWindow?.close()
+        val oneUI = sharedPreferences.designSystem() == DesignSystem.OneUI
+        popupWindow = (if (oneUI) OneUIPopupWindow(service.applicationContext) else PopupWindow(service.applicationContext)).also {
+            it.open(name, batteryNotification)
+        }
         popupShown = true
     }
 
     var islandOpen = false
-    var islandWindow: IslandWindow? = null
+    var islandWindow: IslandPopup? = null
 
     @SuppressLint("MissingPermission")
     fun showIsland(
@@ -1692,7 +1765,13 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             return
         }
         CoroutineScope(Dispatchers.Main).launch {
-            islandWindow = IslandWindow(service.applicationContext)
+            // Keep the reference to the card that is on screen, so it can still be closed.
+            if (islandOpen) return@launch
+            islandWindow = if (sharedPreferences.designSystem() == DesignSystem.OneUI) {
+                OneUIIslandWindow(service.applicationContext)
+            } else {
+                IslandWindow(service.applicationContext)
+            }
             islandWindow!!.show(
                 sharedPreferences.getString("name", "AirPods Pro").toString(),
                 batteryPercentage,
@@ -1844,7 +1923,8 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     }
 
     fun setBatteryMetadata() {
-        if (checkSelfPermission("android.permission.BLUETOOTH_PRIVILEGED") != PackageManager.PERMISSION_GRANTED) {
+        // setMetadata needs the privileged permission, as in setMetadatas; without it every call fails.
+        if (checkSelfPermission("android.permission.BLUETOOTH_PRIVILEGED") == PackageManager.PERMISSION_GRANTED) {
             device?.let { it ->
                 SystemApisUtils.setMetadata(
                     it,
@@ -1985,6 +2065,9 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         val componentName = ComponentName(this, NoiseControlWidget::class.java)
         val widgetIds = appWidgetManager.getAppWidgetIds(componentName)
         val remoteViews = RemoteViews(packageName, R.layout.noise_control_widget).also { it ->
+            // updateAppWidget replaces the whole view, so the buttons need their click
+            // intents again or they stop working after the first update.
+            NoiseControlWidget.applyClickIntents(this, it)
             val ancStatus = ancNotification.status
             val allowOffModeValue =
                 aacpManager.controlCommandStatusList.find { it.identifier == AACPManager.Companion.ControlCommandIdentifiers.ALLOW_OFF_OPTION }
@@ -2034,6 +2117,9 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         appWidgetManager.updateAppWidget(widgetIds, remoteViews)
     }
 
+    private var lastNotificationKey: String? = null
+    private val connectTimeoutScheduler = Executors.newSingleThreadScheduledExecutor()
+
     @OptIn(ExperimentalMaterial3Api::class)
     fun updateNotificationContent(
         connected: Boolean, airpodsName: String? = null, batteryList: List<Battery>? = null
@@ -2052,11 +2138,8 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             return
         }
         if (BluetoothConnectionManager.aacpSocket?.isConnected == true) {
-            val updatedNotificationBuilder =
-                NotificationCompat.Builder(this, "airpods_connection_status")
-                    .setSmallIcon(R.drawable.airpods)
-                    .setContentTitle(airpodsName ?: config.deviceName).setContentText(
-                        """${
+            val title = airpodsName ?: config.deviceName
+            val text = """${
                         batteryList?.find { it.component == BatteryComponent.LEFT }?.let {
                             if (it.status != BatteryStatus.DISCONNECTED) {
                                 "L: ${if (it.status == BatteryStatus.CHARGING) "⚡" else ""} ${it.level}%"
@@ -2080,7 +2163,16 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                                 ""
                             }
                         } ?: ""
-                    }""").setContentIntent(pendingIntent).setCategory(Notification.CATEGORY_STATUS)
+                    }"""
+            // Android drops updates past ~5/s, so only post what actually changed.
+            val key = "$title|$text|$disconnectedBecauseReversed"
+            if (key == lastNotificationKey) return
+            lastNotificationKey = key
+            val updatedNotificationBuilder =
+                NotificationCompat.Builder(this, "airpods_connection_status")
+                    .setSmallIcon(R.drawable.airpods)
+                    .setContentTitle(title).setContentText(text)
+                    .setContentIntent(pendingIntent).setCategory(Notification.CATEGORY_STATUS)
                     .setPriority(NotificationCompat.PRIORITY_LOW).setOngoing(true)
 
             if (disconnectedBecauseReversed) {
@@ -2098,6 +2190,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             notificationManager.notify(2, updatedNotification)
             notificationManager.cancel(1)
         } else if (!connected) {
+            lastNotificationKey = null
             notificationManager.cancel(2)
         } else if (!config.bleOnlyMode && BluetoothConnectionManager.aacpSocket?.isConnected != true) {
             showSocketConnectionFailureNotification("BluetoothConnectionManager.aacpSocket? created, but not connected. Check logs")
@@ -2206,6 +2299,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     }
 
     private lateinit var connectionReceiver: BroadcastReceiver
+    private var showIslandReceiver: BroadcastReceiver? = null
 
     private fun resToUri(resId: Int): Uri? {
         return try {
@@ -2451,6 +2545,15 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
     @RequiresApi(Build.VERSION_CODES.R)
     @SuppressLint("MissingPermission", "HardwareIds")
+    private val takeoverHandler = Handler(Looper.getMainLooper())
+    private val takeoverFallback = Runnable {
+        if (MediaController.pausedWhileTakingOver) {
+            Log.d(TAG, "AirPods audio not connected after takeover, resuming anyway")
+            unregisterA2dpConnectionReceiver()
+            MediaController.sendPlay()
+        }
+    }
+
     fun takeOver(
         takingOverFor: String,
         manualTakeOverAfterReversed: Boolean = false,
@@ -2555,6 +2658,13 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 //            return
 //        }
 
+        // No recent advertisement means the AirPods are in a closed case or out of range, and
+        // the in-ear check below can't tell, so don't take over.
+        if (bleManager.getMostRecentStatus() == null) {
+            Log.d(TAG, "No recent AirPods status, not taking over audio")
+            return
+        }
+
         if (bleManager.getMostRecentStatus()?.isLeftInEar == false && bleManager.getMostRecentStatus()?.isRightInEar == false) {
             Log.d(TAG, "Both AirPods are out of ear, not taking over audio")
             return
@@ -2571,14 +2681,19 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             return
         }
 
-        val shouldTakeOver = when (bleManager.getMostRecentStatus()?.connectionState) {
+        val airPodsState = bleManager.getMostRecentStatus()?.connectionState
+        Log.d(TAG, "AirPods state for takeover: $airPodsState")
+        val shouldTakeOver = when (airPodsState) {
             "Disconnected" -> config.takeoverWhenDisconnected
             "Idle" -> config.takeoverWhenIdle
             "Music" -> config.takeoverWhenMusic
             "Call" -> config.takeoverWhenCall
             "Ringing" -> config.takeoverWhenCall
             "Hanging Up" -> config.takeoverWhenCall
-            else -> false
+            // The first advertisement after the AirPods reappear often carries a state byte that
+            // isn't mapped. Refusing then means the takeover only
+            // happens on the next media change, so follow the media setting instead.
+            else -> if (takingOverFor == "call") config.takeoverWhenCall else config.takeoverWhenMusic
         }
 
         if (!shouldTakeOver) {
@@ -2590,6 +2705,13 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             Log.d(TAG, "Pausing music so that it doesn't play through speakers")
             MediaController.pausedWhileTakingOver = true
             MediaController.sendPause(true)
+            // Play again once the AirPods' A2DP link is up. Without BLUETOOTH_PRIVILEGED nothing
+            // else resumes it, and if the takeover fails the music must not stay paused.
+            registerA2dpConnectionReceiver()
+            // One fallback per takeover: a newer takeover or the A2DP link coming up cancels the old one, so it
+            // can't fire in the middle of a later takeover.
+            takeoverHandler.removeCallbacks(takeoverFallback)
+            takeoverHandler.postDelayed(takeoverFallback, 8000)
         } else {
             handleIncomingCallOnceConnected = true
         }
@@ -2615,20 +2737,20 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                 // Set a temporary connecting state
 //                isConnectedLocally = false // Keep as false since we're not actually connecting to L2CAP
             } else {
-                connectToSocket(bluetoothAdapter, device!!)
-                connectAudio(this, device)
+                // Callers are the media and telephony callbacks on the main thread, and the
+                // socket connect blocks for as long as the AirPods take to answer.
+                val target = device!!
+                CoroutineScope(Dispatchers.IO).launch {
+                    connectToSocket(bluetoothAdapter, target)
+                    connectAudio(this@AirPodsService, target)
+                }
 //                isConnectedLocally = true
             }
         }
-        showIsland(
-            this,
-            batteryNotification.getBattery()
-                .find { it.component == BatteryComponent.LEFT }?.level!!.coerceAtMost(
-                    batteryNotification.getBattery()
-                        .find { it.component == BatteryComponent.RIGHT }?.level!!
-                ),
-            IslandType.TAKING_OVER
-        )
+        // No battery reading yet (first takeover after start) must not abort the takeover.
+        val leftLevel = batteryNotification.getBattery().find { it.component == BatteryComponent.LEFT }?.level ?: 0
+        val rightLevel = batteryNotification.getBattery().find { it.component == BatteryComponent.RIGHT }?.level ?: 0
+        showIsland(this, leftLevel.coerceAtMost(rightLevel), IslandType.TAKING_OVER)
 
 //        CrossDevice.isAvailable = false
     }
@@ -2638,6 +2760,29 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         adapter: BluetoothAdapter, device: BluetoothDevice, manual: Boolean = false
     ) {
         if (BluetoothConnectionManager.aacpSocket != null && BluetoothConnectionManager.aacpSocket?.isConnected == true) return
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            // The connect below blocks, which would freeze the app on the main thread.
+            CoroutineScope(Dispatchers.IO).launch { connectToSocket(adapter, device, manual) }
+            return
+        }
+        // Takeovers no longer wait on the main thread, so two can now overlap.
+        if (!socketConnecting.compareAndSet(false, true)) {
+            Log.d(TAG, "A socket connect is already in progress")
+            return
+        }
+        try {
+            connectToSocketNow(adapter, device, manual)
+        } finally {
+            socketConnecting.set(false)
+        }
+    }
+
+    private val socketConnecting = AtomicBoolean(false)
+
+    @SuppressLint("MissingPermission", "UnspecifiedRegisterReceiverFlag")
+    private fun connectToSocketNow(
+        adapter: BluetoothAdapter, device: BluetoothDevice, manual: Boolean
+    ) {
         Log.d(TAG, "<LogCollector:Start> Connecting to socket")
         val uuid: ParcelUuid = ParcelUuid.fromString("74ec2172-0bad-4d01-8f77-997b2be0722a")
 //        if (!isConnectedLocally) {
@@ -2650,8 +2795,19 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         }
 
         try {
-            runBlocking {
-                withTimeout(5000.milliseconds) {
+            // socket.connect() blocks in Java and ignores coroutine cancellation, so the timeout
+            // closes the socket instead, which makes connect() throw.
+            val connectTimeout = connectTimeoutScheduler.schedule({
+                if (!socket.isConnected) {
+                    Log.d(TAG, "Socket connect timed out, closing it")
+                    try {
+                        socket.close()
+                    } catch (e: IOException) {
+                        Log.w(TAG, "Closing the timed out socket failed: ${e.message}")
+                    }
+                }
+            }, 5, TimeUnit.SECONDS)
+            run {
                     try {
                         socket.connect()
                         this@AirPodsService.device = device
@@ -2722,11 +2878,11 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                         } else {
                             showSocketConnectionFailureNotification("Couldn't connect to socket: ${e.localizedMessage}")
                         }
-                        return@withTimeout
+                        return@run
 //                            throw e // lol how did i not catch this before... gonna comment this line instead of removing to preserve history
                     }
-                }
             }
+            connectTimeout.cancel(false)
             if (!socket.isConnected) {
                 Log.d(TAG, "<LogCollector:Complete:Failed> socket not connected")
                 if (manual) {
@@ -2780,28 +2936,29 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                             var data: ByteArray
                             if (bytesRead > 0) {
                                 data = buffer.copyOfRange(0, bytesRead)
-                                sendBroadcast(Intent(AirPodsNotifications.AIRPODS_DATA).apply {
-                                    putExtra("data", buffer.copyOfRange(0, bytesRead))
-                                    setPackage(packageName)
-                                })
-                                val bytes = buffer.copyOfRange(0, bytesRead)
-                                val formattedHex = bytes.joinToString(" ") { "%02X".format(it) }
-//                                    CrossDevice.sendReceivedPacket(bytes)
-                                updateNotificationContent(
-                                    true,
-                                    sharedPreferences.getString("name", device.name),
-                                    batteryNotification.getBattery()
-                                )
+                                // A packet we fail to parse is not a lost connection; only a
+                                // failing read (the outer catch) is.
+                                try {
+                                    aacpManager.receivePacket(data)
+                                } catch (e: Exception) {
+                                    Log.w(TAG, "Failed to handle packet ${data.joinToString(" ") { b -> "%02X".format(b) }}", e)
+                                }
 
-                                aacpManager.receivePacket(data)
-
+                                // Head tracking arrives at ~25 Hz and changes nothing the notification shows.
                                 if (!isHeadTrackingData(data)) {
+                                    updateNotificationContent(
+                                        true,
+                                        sharedPreferences.getString("name", device.name),
+                                        batteryNotification.getBattery()
+                                    )
+                                    val formattedHex = data.joinToString(" ") { "%02X".format(it) }
                                     Log.d("AirPodsData", "Data received: $formattedHex")
                                     logPacket(data, "AirPods")
                                 }
 
                             } else if (bytesRead == -1) {
                                 Log.d("AirPodsService", "socket closed (bytesRead = -1)")
+                                closeSockets(socket)
                                 sendBroadcast(Intent(AirPodsNotifications.AIRPODS_DISCONNECTED).apply {
                                     setPackage(packageName)
                                 })
@@ -2811,6 +2968,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                         } catch (e: Exception) {
                             Log.w(TAG, "Error reading data, we have probably disconnected.")
                             e.printStackTrace()
+                            closeSockets(socket)
                             sendBroadcast(Intent(AirPodsNotifications.AIRPODS_DISCONNECTED).apply {
                                 setPackage(packageName)
                             })
@@ -2820,6 +2978,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
                     }
                     Log.d("AirPods Service", "socket closed")
+                    closeSockets(socket)
 //                        isConnectedLocally = false
                     aacpManager.disconnected()
                     updateNotificationContent(false)
@@ -2839,6 +2998,23 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 //        } else {
 //            Log.d(TAG, "Already connected locally, skipping BluetoothConnectionManager.aacpSocket? connection (isConnectedLocally = $isConnectedLocally, BluetoothConnectionManager.aacpSocket?.isConnected = ${this::BluetoothConnectionManager.aacpSocket?.isInitialized && BluetoothConnectionManager.aacpSocket?.isConnected})")
 //        }
+    }
+
+    // The disconnect handler only drops the references, which would leave the file descriptors
+    // and the ATT reader open, so the dead link is closed here first.
+    private fun closeSockets(socket: BluetoothSocket) {
+        if (BluetoothConnectionManager.aacpSocket === socket) {
+            try {
+                BluetoothConnectionManager.attSocket?.close()
+            } catch (e: IOException) {
+                Log.w(TAG, "Closing the ATT socket failed: ${e.message}")
+            }
+        }
+        try {
+            socket.close()
+        } catch (e: IOException) {
+            Log.w(TAG, "Closing the AACP socket failed: ${e.message}")
+        }
     }
 
     fun disconnectForCD() {
@@ -3127,9 +3303,14 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             e.printStackTrace()
         }
         try {
-            unregisterReceiver(earReceiver)
+            showIslandReceiver?.let { unregisterReceiver(it) }
         } catch (e: Exception) {
             e.printStackTrace()
+        }
+        try {
+            unregisterReceiver(BatteryChangedIntentReceiver)
+        } catch (e: Exception) {
+            // not registered when the phone battery is hidden in the widget
         }
         try {
             bleManager.stopScanning()
@@ -3139,6 +3320,8 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         if (checkSelfPermission("android.permission.READ_PHONE_STATE") == PackageManager.PERMISSION_GRANTED) {
             telephonyManager.unregisterTelephonyCallback(phoneStateListener)
         }
+        unregisterA2dpConnectionReceiver()
+        connectTimeoutScheduler.shutdownNow()
 //        isConnectedLocally = false
 //        CrossDevice.isAvailable = true
         super.onDestroy()

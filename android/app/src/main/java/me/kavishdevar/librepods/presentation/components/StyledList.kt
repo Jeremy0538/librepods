@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.tooling.preview.AndroidUiModes.UI_MODE_NIGHT_YES
@@ -34,6 +35,25 @@ fun StyledList(
 ) {
     val scope = StyledListScope()
     scope.content()
+
+    if (LocalDesignSystem.current == DesignSystem.OneUI) {
+        Column(modifier = modifier) {
+            title?.let { OneUISectionHeader(it) }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(OneUICardRadius))
+                    .clip(RoundedCornerShape(OneUICardRadius))
+                    .selectableGroup()
+            ) {
+                scope.items.forEachIndexed { index, item ->
+                    item(index, scope.items.size)
+                }
+            }
+            description?.let { OneUIDescription(it) }
+        }
+        return
+    }
 
     val m3eEnabled = LocalDesignSystem.current == DesignSystem.Material
 

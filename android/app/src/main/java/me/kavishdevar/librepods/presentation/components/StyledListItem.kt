@@ -53,6 +53,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.draw.alpha
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
@@ -84,6 +88,26 @@ fun StyledListItem(
     leadingContent: (@Composable () -> Unit)? = null,
     trailingContent: (@Composable () -> Unit)? = null
 ) {
+    if (LocalDesignSystem.current == DesignSystem.OneUI) {
+        Column {
+            title?.let { OneUISectionHeader(it) }
+            StyledListItemContent(
+                modifier = modifier,
+                name = name,
+                onClick = onClick,
+                description = description,
+                height = height,
+                enabled = enabled,
+                index = 0,
+                count = 1,
+                orientation = orientation,
+                leadingContent = leadingContent,
+                trailingContent = trailingContent
+            )
+        }
+        return
+    }
+
     val m3eEnabled = LocalDesignSystem.current == DesignSystem.Material
     Column {
         title?.let {
@@ -319,6 +343,77 @@ private fun StyledListItemContent(
                         modifier = Modifier
                             .padding(start = if (leadingContent != null) 12.dp else 0.dp)
                     )
+                }
+            }
+        }
+
+        DesignSystem.OneUI -> {
+            val shape = oneUIItemShape(index, count)
+            val dimmed = onClick != null && !enabled
+            Column(
+                modifier = modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(surfaceColor, shape)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(
+                            when {
+                                onClick == null -> Modifier
+                                // Rows with a radio button are announced as options in a group
+                                selected != null -> Modifier.selectable(selected = selected, enabled = enabled, role = Role.RadioButton) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                    onClick()
+                                }
+                                else -> Modifier.clickable(enabled = enabled, role = Role.Button) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                    onClick()
+                                }
+                            }
+                        )
+                        .heightIn(min = maxOf(height, 62.dp))
+                        .padding(horizontal = 20.dp, vertical = 14.dp)
+                        .alpha(if (dimmed) 0.4f else 1f),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (selected != null) {
+                        OneUIRadio(selected = selected)
+                        Spacer(modifier = Modifier.width(16.dp))
+                    }
+                    if (leadingContent != null) {
+                        leadingContent()
+                        Spacer(modifier = Modifier.width(16.dp))
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = name,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (description != null) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = description,
+                                style = MaterialTheme.typography.bodySmall,
+                                // One UI shows the current value of a setting in the accent colour
+                                color = if (orientation == ListItemOrientation.Horizontal && onClick != null && selected == null)
+                                    MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    if (trailingContent != null) {
+                        Spacer(modifier = Modifier.width(12.dp))
+                        trailingContent()
+                    }
+                }
+                if (index + 1 != count) {
+                    OneUIDivider(startInset = if (selected != null) 58.dp else 20.dp)
                 }
             }
         }
