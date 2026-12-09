@@ -56,7 +56,11 @@ object MediaController {
     // Untyped media (see hasUntypedMedia) only counts once it has kept playing this long, so short
     // sounds from games, previews and the like don't take the AirPods over.
     private const val UNTYPED_MEDIA_CONFIRM_MS = 1500L
+    // True while an untyped start waits for its confirmation; lastKnownIsMusicActive is already true then, so typed
+    // music starting meanwhile must not be ignored, and an interruption must start the wait over.
+    private var untypedPending = false
     private val untypedMediaTakeoverCheck = Runnable {
+        untypedPending = false
         if (pausedWhileTakingOver || recentlyLostOwnership || !audioManager.isMusicActive || !hasUntypedMedia(audioManager.activePlaybackConfigurations)) {
             Log.d("MediaController", "Untyped media stopped or takeover no longer wanted; not taking over")
             return@Runnable
@@ -77,6 +81,7 @@ object MediaController {
 
     private fun requestMusicTakeover(hasTypedMusicOrMovie: Boolean) {
         handler.removeCallbacks(untypedMediaTakeoverCheck)
+        untypedPending = !hasTypedMusicOrMovie
         if (hasTypedMusicOrMovie) {
             ServiceManager.getService()?.takeOver("music")
         } else {
@@ -157,6 +162,14 @@ object MediaController {
                 return
             }
 
+            // Untyped playback that stops (or loses its untyped stream) before it is confirmed must start over: a
+            // short sound right after would otherwise inherit the first one's waiting time.
+            if (untypedPending && (!isActive || !hasUntypedMedia(configs))) {
+                handler.removeCallbacks(untypedMediaTakeoverCheck)
+                untypedPending = false
+                lastKnownIsMusicActive = false
+            }
+
             if (now - lastPlaybackCallbackAt < PLAYBACK_DEBOUNCE_MS) {
                 Log.d("MediaController", "Ignoring playback callback due to debounce (${now - lastPlaybackCallbackAt}ms)")
                 lastPlaybackCallbackAt = now
@@ -204,7 +217,7 @@ object MediaController {
                 if (isActive) {
                     Log.d("MediaController", "Detected play while pausedForOtherDevice; attempting to take over")
                     // Only a real start counts; music that was already playing is not a new one.
-                    if (!recentlyLostOwnership && hasNewMusicOrMovie && lastKnownIsMusicActive != true) {
+                    if (!recentlyLostOwnership && hasNewMusicOrMovie && (lastKnownIsMusicActive != true || (untypedPending && hasTypedMusicOrMovie))) {
                         pausedForOtherDevice = false
                         userPlayedTheMedia = true
                         if (!pausedWhileTakingOver) {
@@ -239,7 +252,7 @@ object MediaController {
 
             Log.d("MediaController", "pausedWhileTakingOver: $pausedWhileTakingOver")
             if (!pausedWhileTakingOver && isActive && hasNewMusicOrMovie) {
-                if (lastKnownIsMusicActive != true) {
+                if (lastKnownIsMusicActive != true || (untypedPending && hasTypedMusicOrMovie)) {
                     if (!recentlyLostOwnership) {
                         Log.d("MediaController", "Music/movie is active and not pausedWhileTakingOver; requesting takeOver")
                         requestMusicTakeover(hasTypedMusicOrMovie)

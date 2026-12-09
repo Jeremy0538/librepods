@@ -18,6 +18,8 @@
 
 package me.kavishdevar.librepods.presentation.components
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -111,17 +113,24 @@ fun ConfirmationDialog(
                                 .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(OneUICardRadius))
                                 .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 8.dp)
                         ) {
-                            Text(
-                                text = title,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Text(
-                                text = message,
-                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 16.sp),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                            // Long text scrolls; the button row below keeps its height, so Enable stays reachable.
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .verticalScroll(rememberScrollState())
+                            ) {
+                                Text(
+                                    text = title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Text(
+                                    text = message,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 16.sp),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
                             Spacer(modifier = Modifier.height(12.dp))
                             Row(
                                 modifier = Modifier

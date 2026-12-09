@@ -46,6 +46,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.edit
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.google.accompanist.permissions.ExperimentalPermissionsApi
 import com.google.android.play.core.review.ReviewManagerFactory
@@ -220,10 +221,14 @@ fun Main() {
         )
     }
 
-    // Bind once per composition instead of on every recomposition.
-    LaunchedEffect(Unit) {
-        if (onboardingComplete) {
-            bindService()
+    // Bind on every start until the service is connected: onStop unbinds, and a bind still pending when the
+    // activity stopped is dropped, which left the app on the loading screen (the composition survives a restart).
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            if (onboardingComplete && airPodsService.value == null) {
+                bindService()
+            }
         }
     }
 

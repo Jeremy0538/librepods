@@ -179,6 +179,7 @@ class AACPManager {
     // Written by the socket reader and read by the UI.
     var controlCommandStatusList: MutableList<ControlCommandStatus> =
         java.util.concurrent.CopyOnWriteArrayList<ControlCommandStatus>()
+    private val statusLock = Any()
     var controlCommandListeners: MutableMap<ControlCommandIdentifiers, MutableList<ControlCommandListener>> =
         mutableMapOf()
 
@@ -216,11 +217,15 @@ class AACPManager {
         identifier: ControlCommandIdentifiers, value: ByteArray
     ) {
         // One entry per identifier: lookups return the first match, so a kept older value would win.
-        controlCommandStatusList.removeAll { it.identifier == identifier }
+        // The UI and the socket reader both write here: replace under one lock (Kotlin's removeAll(predicate)
+        // is not atomic even on a CopyOnWriteArrayList and can throw when the list shrinks mid-scan).
+        synchronized(statusLock) {
+            controlCommandStatusList.removeIf { it.identifier == identifier }
+            controlCommandStatusList.add(ControlCommandStatus(identifier, value))
+        }
         controlCommandListeners[identifier]?.toList()?.forEach { listener ->
             listener.onControlCommandReceived(ControlCommand(identifier.value, value))
         }
-        controlCommandStatusList.add(ControlCommandStatus(identifier, value))
 
         if (identifier == ControlCommandIdentifiers.OWNS_CONNECTION) {
             owns = value.isNotEmpty() && value[0] == 0x01.toByte()
@@ -1270,7 +1275,7 @@ class AACPManager {
 
     fun disconnected() {
         Log.d(TAG, "Disconnected, clearing state")
-        controlCommandStatusList.clear()
+        synchronized(statusLock) { controlCommandStatusList.clear() }
         // Listeners stay registered: the UI registers them once and has to keep receiving
         // updates after the AirPods reconnect.
         owns = false

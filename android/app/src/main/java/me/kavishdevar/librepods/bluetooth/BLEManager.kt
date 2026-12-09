@@ -95,6 +95,9 @@ class BLEManager(private val context: Context) {
     // Last payload per address. Advertisements repeat many times a second, so an identical one
     // only marks the AirPods as still present instead of being parsed again.
     private val lastPayloads = mutableMapOf<String, ByteArray>()
+    // Last full processing per address: an unchanged payload is still handled fully every few seconds, so a
+    // status-driven action (automatic pickup of worn, disconnected AirPods) is evaluated again.
+    private val lastFullProcess = mutableMapOf<String, Long>()
 
     // The AirPods rotate their address every few minutes, so the case level is kept for the
     // AirPods as a whole. They only report it while a bud is in the case and the lid is open.
@@ -247,6 +250,11 @@ class BLEManager(private val context: Context) {
 
                 override fun onScanFailed(errorCode: Int) {
                     Log.e(TAG, "BLE scan failed with error code: $errorCode")
+                    // Android rejects more than 5 scan starts in 30 s (SCANNING_TOO_FREQUENTLY = 6), for example
+                    // after a few quick screen on/off cycles; nothing else would restart it.
+                    if (errorCode == 6) { // SCAN_FAILED_SCANNING_TOO_FREQUENTLY (public only from API 33)
+                        cleanupHandler.postDelayed({ if (wantScanning) startScanning() }, 30_000L)
+                    }
                 }
             }
 
@@ -331,8 +339,10 @@ class BLEManager(private val context: Context) {
 
             // A repeat still has to be handled when it reports the lid open after the lid was
             // presumed closed, since the next open often brings the very same payload.
+            val now = System.currentTimeMillis()
             if (lastPayloads[address]?.contentEquals(manufacturerData) == true &&
-                deviceStatusMap[address]?.lidOpen == currentGlobalLidState) {
+                deviceStatusMap[address]?.lidOpen == currentGlobalLidState &&
+                now - (lastFullProcess[address] ?: 0L) < 5000L) {
                 lastBroadcastTime = System.currentTimeMillis()
                 deviceStatusMap[address]?.let {
                     deviceStatusMap[address] = it.copy(lastSeen = lastBroadcastTime)
@@ -350,6 +360,7 @@ class BLEManager(private val context: Context) {
             }
 
             lastPayloads[address] = manufacturerData
+            lastFullProcess[address] = now
             lastBroadcastTime = System.currentTimeMillis()
 
             val encryptionKey = getEncryptionKeyFromPreferences()
@@ -480,6 +491,7 @@ class BLEManager(private val context: Context) {
         for (device in staleDevices) {
             deviceStatusMap.remove(device.key)
             lastPayloads.remove(device.key)
+            lastFullProcess.remove(device.key)
             Log.d(TAG, "Removed stale device from tracking: ${device.key}")
         }
 

@@ -1401,6 +1401,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                     if (state == BluetoothProfile.STATE_CONNECTED && previousState != BluetoothProfile.STATE_CONNECTED && device?.address == this@AirPodsService.device?.address) {
 
                         Log.d("MediaController", "A2DP connected, sending play command")
+                        takeoverHandler.removeCallbacks(takeoverFallback)
                         MediaController.sendPlay()
                         MediaController.iPausedTheMedia = false
 
@@ -2544,6 +2545,15 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
     @RequiresApi(Build.VERSION_CODES.R)
     @SuppressLint("MissingPermission", "HardwareIds")
+    private val takeoverHandler = Handler(Looper.getMainLooper())
+    private val takeoverFallback = Runnable {
+        if (MediaController.pausedWhileTakingOver) {
+            Log.d(TAG, "AirPods audio not connected after takeover, resuming anyway")
+            unregisterA2dpConnectionReceiver()
+            MediaController.sendPlay()
+        }
+    }
+
     fun takeOver(
         takingOverFor: String,
         manualTakeOverAfterReversed: Boolean = false,
@@ -2698,13 +2708,10 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             // Play again once the AirPods' A2DP link is up. Without BLUETOOTH_PRIVILEGED nothing
             // else resumes it, and if the takeover fails the music must not stay paused.
             registerA2dpConnectionReceiver()
-            Handler(Looper.getMainLooper()).postDelayed({
-                if (MediaController.pausedWhileTakingOver) {
-                    Log.d(TAG, "AirPods audio not connected after takeover, resuming anyway")
-                    unregisterA2dpConnectionReceiver()
-                    MediaController.sendPlay()
-                }
-            }, 8000)
+            // One fallback per takeover: a newer takeover or the A2DP link coming up cancels the old one, so it
+            // can't fire in the middle of a later takeover.
+            takeoverHandler.removeCallbacks(takeoverFallback)
+            takeoverHandler.postDelayed(takeoverFallback, 8000)
         } else {
             handleIncomingCallOnceConnected = true
         }

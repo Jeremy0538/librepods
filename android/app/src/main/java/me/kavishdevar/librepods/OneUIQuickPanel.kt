@@ -20,6 +20,8 @@
 
 package me.kavishdevar.librepods
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -196,6 +198,7 @@ fun OneUIQuickPanel(service: AirPodsService, onDismiss: () -> Unit) {
                         onClick = {}
                     )
                     .padding(horizontal = 16.dp, vertical = 20.dp)
+                    .verticalScroll(rememberScrollState()) // short windows: Done and More settings stay reachable
             ) {
                 // Header: device and battery
                 Row(
